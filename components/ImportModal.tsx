@@ -50,11 +50,19 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
 
   const update = (id: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 
-  /** Looks up rows 5 at a time so each server call stays short. */
+  /** Looks up rows 5 per server call, two calls at a time, so long lists stay quick. */
   async function resolve(list: { id: number; title: string; year?: string; hint?: string }[]) {
-    for (let i = 0; i < list.length; i += 5) {
-      const batch = list.slice(i, i + 5);
-      setRows((rs) => rs.map((r) => (batch.some((b) => b.id === r.id) ? { ...r, state: 'searching' } : r)));
+    const ids = new Set(list.map((b) => b.id));
+    setRows((rs) => rs.map((r) => (ids.has(r.id) ? { ...r, state: 'searching' } : r)));
+    const batches: (typeof list)[] = [];
+    for (let i = 0; i < list.length; i += 5) batches.push(list.slice(i, i + 5));
+    const worker = async () => {
+      for (let batch = batches.shift(); batch; batch = batches.shift()) await lookup(batch);
+    };
+    await Promise.all([worker(), worker()]);
+  }
+
+  async function lookup(batch: { id: number; title: string; year?: string; hint?: string }[]) {
       const res = await fetch('/api/import/resolve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -70,8 +78,10 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
           return { ...r, state: 'ready', candidates: got.candidates, choice: got.best ?? -1, editing: false };
         }),
       );
-    }
   }
+
+  const failedRows = rows.filter((r) => r.state === 'error');
+  const retryFailed = () => resolve(failedRows.map((r) => ({ id: r.id, title: r.query.trim() || r.line.title, year: r.line.year, hint: r.line.hint })));
 
   function addLines(source: string) {
     const lines = parseList(source);
@@ -117,9 +127,12 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
   async function confirm() {
     let added = 0;
     let failed = 0;
-    for (let i = 0; i < ready.length; i += 5) {
-      setBusy(`Adding ${Math.min(i + 5, ready.length)} of ${ready.length}…`);
-      const items = ready.slice(i, i + 5).map(({ r, c }) => ({
+    let sent = 0;
+    const chunks: (typeof ready)[] = [];
+    for (let i = 0; i < ready.length; i += 5) chunks.push(ready.slice(i, i + 5));
+    setBusy(`Adding 0 of ${ready.length}…`);
+    const send = async (chunk: typeof ready) => {
+      const items = chunk.map(({ r, c }) => ({
         source: c!.source,
         sourceId: c!.sourceId,
         status: r.st,
@@ -135,7 +148,13 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
         added += data.added.length;
         failed += data.failed.length;
       } else failed += items.length;
-    }
+      sent += items.length;
+      setBusy(`Adding ${sent} of ${ready.length}…`);
+    };
+    const worker = async () => {
+      for (let chunk = chunks.shift(); chunk; chunk = chunks.shift()) await send(chunk);
+    };
+    await Promise.all([worker(), worker()]);
     setBusy('');
     if (failed && !added) {
       setError('Couldn’t add those titles. Try again in a minute.');
@@ -198,7 +217,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
         {stage === 'review' && (
           <>
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              {searching ? `Looking up ${searching} title${searching === 1 ? '' : 's'}… ` : ''}
+              {searching ? `Looked up ${rows.length - searching} of ${rows.length}… ` : ''}
               Check each match, then change the status or rating if needed. Titles marked “Pick a match” won’t be added until you choose one.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -307,6 +326,16 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
               </div>
             </details>
 
+            {failedRows.length > 0 && !searching && (
+              <div className="row notice" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <span>
+                  {failedRows.length} title{failedRows.length === 1 ? '' : 's'} couldn’t be looked up (a site was slow or busy).
+                </span>
+                <button type="button" className="btn" onClick={retryFailed}>
+                  Retry {failedRows.length}
+                </button>
+              </div>
+            )}
             {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
             <div className="row" style={{ justifyContent: 'space-between', borderTop: '1px solid var(--bd)', paddingTop: 14, flexWrap: 'wrap' }}>
               <span className="muted" aria-live="polite">

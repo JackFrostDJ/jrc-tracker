@@ -56,6 +56,22 @@ const HINTS: Record<string, { regions?: string[]; langs?: string[]; kinds?: stri
   drama: { kinds: ['Drama'] },
 };
 
+/**
+ * Which sites are worth asking for a line, judging by its hint. null = no useful hint (search smartly).
+ * Saves slow, rate-limited calls (MyAnimeList via Jikan especially) when importing long lists.
+ */
+export function hintTargets(hint?: string): { tmdb: boolean; jikan: boolean; anilist: boolean } | null {
+  if (!hint) return null;
+  const h = HINTS[norm(hint)];
+  if (!h) return null;
+  const webtoon = h.tabs?.includes('webtoons') || h.kinds?.some((k) => k === 'Manga' || k === 'Manhwa' || k === 'Manhua');
+  if (webtoon) return { tmdb: false, jikan: false, anilist: true };
+  if (h.kinds?.includes('Anime')) return { tmdb: false, jikan: true, anilist: false };
+  if (h.tabs || h.kinds) return { tmdb: true, jikan: false, anilist: false }; // movie / show / drama
+  if (h.regions?.includes('Japan')) return { tmdb: true, jikan: true, anilist: false };
+  return { tmdb: true, jikan: false, anilist: false }; // a country other than Japan → live-action TV/film
+}
+
 export interface Wanted {
   title: string;
   year?: string;

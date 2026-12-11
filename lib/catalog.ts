@@ -5,6 +5,7 @@ import { latestChapter } from './providers/mangaupdates';
 import { mdlRating } from './providers/mdl';
 import { imdbRating } from './providers/omdb';
 import { searchTmdb, tmdbDetails } from './providers/tmdb';
+import { hintTargets, scoreCandidate, type Wanted } from './match';
 import type { Fetched, SearchResult, Source, Tab } from './types';
 
 /** Searches every site that feeds the ticked tabs, in parallel. A site that fails is skipped, not fatal. */
@@ -63,4 +64,56 @@ export async function fetchDetails(source: Source, id: string): Promise<Fetched>
       return f;
     }
   }
+}
+
+/** Stops waiting for a slow site after `ms`; the import treats it like a site that found nothing. */
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
+}
+
+/**
+ * Search used by list imports. Asks the fewest sites it can:
+ *  - a hint like (manhwa), (anime) or (USA) goes straight to the right site(s);
+ *  - otherwise TMDB first, and AniList + MyAnimeList only if TMDB has no exact title match.
+ * Each site gets at most 10 s, so one slow site can't stall a whole batch.
+ */
+export async function searchForImport(want: Wanted): Promise<{ results: SearchResult[]; failed: boolean }> {
+  const LIMIT = 10_000;
+  const targets = hintTargets(want.hint);
+  let failedSites = 0;
+  const guard = (p: Promise<SearchResult[]>) =>
+    withTimeout(
+      p.catch(() => {
+        failedSites++;
+        return [] as SearchResult[];
+      }),
+      LIMIT,
+      null as SearchResult[] | null,
+    ).then((r) => {
+      if (r === null) {
+        failedSites++;
+        return [] as SearchResult[];
+      }
+      return r;
+    });
+  const tmdb = () => Promise.all([guard(searchTmdb(want.title, 'tv')), guard(searchTmdb(want.title, 'movie'))]).then((x) => x.flat());
+  const anilist = () => guard(searchAniList(want.title));
+  const jikan = () => guard(searchJikan(want.title));
+
+  let results: SearchResult[];
+  let asked: number;
+  if (targets) {
+    const jobs = [targets.tmdb ? tmdb() : null, targets.anilist ? anilist() : null, targets.jikan ? jikan() : null].filter(Boolean) as Promise<SearchResult[]>[];
+    asked = (targets.tmdb ? 2 : 0) + (targets.anilist ? 1 : 0) + (targets.jikan ? 1 : 0);
+    results = (await Promise.all(jobs)).flat();
+  } else {
+    results = await tmdb();
+    asked = 2;
+    const exact = results.some((r) => scoreCandidate(r, want, 0).titleScore === 6);
+    if (!exact) {
+      results = results.concat(...(await Promise.all([anilist(), jikan()])));
+      asked += 2;
+    }
+  }
+  return { results, failed: !results.length && failedSites >= asked };
 }
