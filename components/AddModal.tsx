@@ -2,20 +2,56 @@
 
 import { useState } from 'react';
 import type { SearchResult, Tab } from '@/lib/types';
+import { RATINGS } from '@/lib/types';
 import { SearchIcon, initials } from './bits';
 
 const TAB_NAMES: Record<Tab, string> = { movies: 'Movies', shows: 'Shows', webtoons: 'Webtoons' };
-const RATINGS = ['0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
 const key = (r: SearchResult) => `${r.source}:${r.sourceId}`;
+const sub = (r: SearchResult) => [r.year, r.kind, `goes to ${TAB_NAMES[r.tab]}`, `via ${r.via}`].filter(Boolean).join(' · ');
+
+/** A title you've ticked. Kept across searches until you add or remove it. */
+interface Pick {
+  r: SearchResult;
+  rating: string; // 'unseen' or '0.5'…'5'
+}
+
+function Thumb({ r }: { r: SearchResult }) {
+  return r.poster ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img className="thumb" src={r.poster} alt="" />
+  ) : (
+    <div className="thumb row" style={{ justifyContent: 'center', fontWeight: 700, fontSize: 13 }}>
+      {initials(r.title)}
+    </div>
+  );
+}
+
+function RatingSelect({ title, value, onChange, disabled }: { title: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <label className="row muted" style={{ gap: 6 }}>
+      My rating
+      <select aria-label={`My rating for ${title}`} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        <option value="unseen">Not seen yet</option>
+        {RATINGS.map((x) => (
+          <option key={x} value={x}>
+            {x}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 export default function AddModal({ onClose, onAdded }: { onClose: () => void; onAdded: (lastTab: Tab, count: number) => void }) {
   const [q, setQ] = useState('');
   const [cats, setCats] = useState<Record<Tab, boolean>>({ movies: true, shows: true, webtoons: true });
   const [results, setResults] = useState<SearchResult[] | null>(null);
-  const [picks, setPicks] = useState<Record<string, { on: boolean; rating: string }>>({});
+  const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [message, setMessage] = useState('');
+
+  const picked = Object.values(picks);
 
   async function search(e: React.FormEvent) {
     e.preventDefault();
@@ -29,7 +65,6 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
     const res = await fetch(`/api/search?q=${encodeURIComponent(q.trim())}&tabs=${tabs.join(',')}`).catch(() => null);
     const data = res?.ok ? ((await res.json()) as { results: SearchResult[]; errors: string[] }) : null;
     setSearching(false);
-    setPicks({});
     if (!data) {
       setResults([]);
       setMessage('Search failed. Check your connection and try again.');
@@ -39,31 +74,55 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
     setMessage(data.errors.length ? `${data.errors.join(', ')} — results from the other sites are shown.` : '');
   }
 
-  const picked = (results ?? []).filter((r) => picks[key(r)]?.on);
+  function toggle(r: SearchResult) {
+    const k = key(r);
+    setPicks((p) => {
+      const next = { ...p };
+      if (next[k]) delete next[k];
+      else next[k] = { r, rating: '4' };
+      return next;
+    });
+  }
+  const setRating = (r: SearchResult, rating: string) => setPicks((p) => ({ ...p, [key(r)]: { r, rating } }));
+  const remove = (k: string) =>
+    setPicks((p) => {
+      const next = { ...p };
+      delete next[k];
+      return next;
+    });
 
   async function add() {
     setAdding(true);
     setMessage('');
-    const items = picked.map((r) => {
-      const rating = picks[key(r)].rating;
-      return { source: r.source, sourceId: r.sourceId, rating: rating === 'unseen' ? null : Number(rating) };
-    });
-    const res = await fetch('/api/titles', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items }),
-    }).catch(() => null);
-    setAdding(false);
-    const data = res?.ok ? ((await res.json()) as { added: string[]; failed: string[] }) : null;
-    if (!data) {
-      setMessage('Adding failed. Try again.');
-      return;
+    let added = 0;
+    let failed = 0;
+    // Small batches so a long basket doesn't hit the server's time limit.
+    for (let i = 0; i < picked.length; i += 8) {
+      const items = picked.slice(i, i + 8).map(({ r, rating }) => ({
+        source: r.source,
+        sourceId: r.sourceId,
+        rating: rating === 'unseen' ? null : Number(rating),
+        status: rating === 'unseen' ? 'none' : 'done',
+      }));
+      const res = await fetch('/api/titles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      }).catch(() => null);
+      const data = res?.ok ? ((await res.json()) as { added: string[]; failed: string[] }) : null;
+      if (!data) {
+        failed += items.length;
+        continue;
+      }
+      added += data.added.length;
+      failed += data.failed.length;
     }
-    if (data.failed.length && !data.added.length) {
+    setAdding(false);
+    if (failed && !added) {
       setMessage('Couldn’t fetch details for those titles. Try again in a minute.');
       return;
     }
-    onAdded(picked[picked.length - 1].tab, data.added.length);
+    onAdded(picked[picked.length - 1].r.tab, added);
   }
 
   return (
@@ -119,51 +178,45 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {results.map((r) => {
               const k = key(r);
-              const pk = picks[k] ?? { on: false, rating: '4' };
+              const pk = picks[k];
               return (
                 <div key={k} className="result" style={r.alreadyAdded ? { opacity: 0.55 } : undefined}>
-                  <input
-                    type="checkbox"
-                    aria-label={`Pick ${r.title}`}
-                    checked={pk.on}
-                    disabled={r.alreadyAdded}
-                    onChange={() => setPicks({ ...picks, [k]: { ...pk, on: !pk.on } })}
-                  />
-                  {r.poster ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img className="thumb" src={r.poster} alt="" />
-                  ) : (
-                    <div className="thumb row" style={{ justifyContent: 'center', fontWeight: 700, fontSize: 13 }}>
-                      {initials(r.title)}
-                    </div>
-                  )}
+                  <input type="checkbox" aria-label={`Pick ${r.title}`} checked={!!pk} disabled={r.alreadyAdded} onChange={() => toggle(r)} />
+                  <Thumb r={r} />
                   <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <span style={{ fontWeight: 600 }}>{r.title}</span>
                     <span className="muted">
-                      {[r.year, r.kind, `goes to ${TAB_NAMES[r.tab]}`, `via ${r.via}`].filter(Boolean).join(' · ')}
+                      {sub(r)}
                       {r.alreadyAdded ? ' · already on JRC' : ''}
                     </span>
                   </div>
-                  <label className="row muted" style={{ gap: 6 }}>
-                    My rating
-                    <select
-                      aria-label={`My rating for ${r.title}`}
-                      value={pk.rating}
-                      disabled={r.alreadyAdded}
-                      onChange={(e) => setPicks({ ...picks, [k]: { on: true, rating: e.target.value } })}
-                    >
-                      <option value="unseen">Not seen yet</option>
-                      {RATINGS.map((x) => (
-                        <option key={x} value={x}>
-                          {x}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <RatingSelect title={r.title} value={pk?.rating ?? '4'} disabled={r.alreadyAdded} onChange={(v) => setRating(r, v)} />
                 </div>
               );
             })}
           </div>
+        )}
+
+        {picked.length > 0 && (
+          <section aria-label="Selected titles" className="basket">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>Selected ({picked.length})</strong>
+              <span className="muted">Search again to add more — these stay selected.</span>
+            </div>
+            {picked.map(({ r, rating }) => (
+              <div key={key(r)} className="result compact">
+                <Thumb r={r} />
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontWeight: 600 }}>{r.title}</span>
+                  <span className="muted">{sub(r)}</span>
+                </div>
+                <RatingSelect title={r.title} value={rating} onChange={(v) => setRating(r, v)} />
+                <button type="button" className="icon-btn small" aria-label={`Remove ${r.title}`} onClick={() => remove(key(r))}>
+                  ×
+                </button>
+              </div>
+            ))}
+          </section>
         )}
 
         <div className="row" style={{ justifyContent: 'space-between', borderTop: '1px solid var(--bd)', paddingTop: 14, flexWrap: 'wrap' }}>

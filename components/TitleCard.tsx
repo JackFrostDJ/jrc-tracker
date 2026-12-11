@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { Progress, Title } from '@/lib/types';
+import { RATINGS } from '@/lib/types';
 import { EyeOffIcon, Stars, countsOf, fmt1, initials, within24h } from './bits';
 
-const RATINGS = ['0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
+
 
 interface Props {
   t: Title;

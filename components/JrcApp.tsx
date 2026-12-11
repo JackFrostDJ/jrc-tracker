@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Kind, Progress, Tab, Title } from '@/lib/types';
 import { KINDS, STATUSES, TABS } from '@/lib/types';
 import AddModal from './AddModal';
+import ImportModal from './ImportModal';
 import LoginModal from './LoginModal';
 import TitleCard from './TitleCard';
 import { Logo, MoonIcon, SearchIcon, SunIcon, SyncIcon, ago } from './bits';
@@ -28,6 +29,7 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
   const [dark, setDark] = useState(true);
   const [loginOpen, setLoginOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState(false);
@@ -258,6 +260,9 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
             >
               {selecting ? 'Done' : 'Select'}
             </button>
+            <button type="button" className="btn" onClick={() => setImportOpen(true)}>
+              Import list
+            </button>
             <button type="button" className="btn primary" onClick={() => setAddOpen(true)}>
               + Add title
             </button>
@@ -339,6 +344,18 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
           onDone={async () => {
             setLoginOpen(false);
             await reload();
+          }}
+        />
+      )}
+      {importOpen && (
+        <ImportModal
+          onClose={() => setImportOpen(false)}
+          onDone={async (lastTab, count) => {
+            setImportOpen(false);
+            await reload();
+            if (lastTab) setTab(lastTab);
+            setF((x) => ({ ...x, kind: 'All' }));
+            setToast(count ? `Imported ${count} title${count > 1 ? 's' : ''}.` : 'Nothing new to import — those titles were already on JRC.');
           }}
         />
       )}

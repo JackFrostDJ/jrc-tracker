@@ -1,0 +1,324 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { type ParsedLine, parseList } from '@/lib/importList';
+import type { ProgressState, SearchResult, Tab } from '@/lib/types';
+import { RATINGS } from '@/lib/types';
+import { initials } from './bits';
+
+const TAB_NAMES: Record<Tab, string> = { movies: 'Movies', shows: 'Shows', webtoons: 'Webtoons' };
+const EXAMPLE = '[  ] Queer as Folk (USA)\n[v] The New Normal\n[  ] Oh, Grow Up (1999)\n[v] ⭐Wedding Wars';
+const key = (r: SearchResult) => `${r.source}:${r.sourceId}`;
+const label = (r: SearchResult) => `${r.title}${r.year ? ` (${r.year})` : ''} · ${r.kind} → ${TAB_NAMES[r.tab]}`;
+
+interface Row {
+  id: number;
+  line: ParsedLine;
+  query: string;
+  state: 'searching' | 'ready' | 'error';
+  candidates: SearchResult[];
+  choice: number; // index into candidates, or -1 = don't add
+  st: ProgressState;
+  rating: string; // '' = no rating
+  editing: boolean;
+}
+
+type Resolved = { candidates: SearchResult[]; best: number | null; error?: string };
+
+let nextId = 1;
+const newRow = (line: ParsedLine): Row => ({
+  id: nextId++,
+  line,
+  query: line.title,
+  state: 'searching',
+  candidates: [],
+  choice: -1,
+  st: line.done ? 'done' : 'none',
+  rating: line.rating ? String(line.rating) : '',
+  editing: false,
+});
+
+export default function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: (lastTab: Tab | null, added: number) => void }) {
+  const [stage, setStage] = useState<'input' | 'review'>('input');
+  const [text, setText] = useState('');
+  const [more, setMore] = useState('');
+  const [rows, setRows] = useState<Row[]>([]);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const update = (id: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  /** Looks up rows 5 at a time so each server call stays short. */
+  async function resolve(list: { id: number; title: string; year?: string; hint?: string }[]) {
+    for (let i = 0; i < list.length; i += 5) {
+      const batch = list.slice(i, i + 5);
+      setRows((rs) => rs.map((r) => (batch.some((b) => b.id === r.id) ? { ...r, state: 'searching' } : r)));
+      const res = await fetch('/api/import/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: batch.map(({ title, year, hint }) => ({ title, year, hint })) }),
+      }).catch(() => null);
+      const data = res?.ok ? ((await res.json()) as { results: Resolved[] }) : null;
+      setRows((rs) =>
+        rs.map((r) => {
+          const j = batch.findIndex((b) => b.id === r.id);
+          if (j < 0) return r;
+          const got = data?.results[j];
+          if (!got || got.error) return { ...r, state: 'error', candidates: got?.candidates ?? [], choice: -1 };
+          return { ...r, state: 'ready', candidates: got.candidates, choice: got.best ?? -1, editing: false };
+        }),
+      );
+    }
+  }
+
+  function addLines(source: string) {
+    const lines = parseList(source);
+    if (!lines.length) {
+      setError('No titles found. Put one title per line, like the example.');
+      return false;
+    }
+    setError('');
+    const created = lines.map(newRow);
+    setRows((rs) => [...rs, ...created]);
+    setStage('review');
+    resolve(created.map((r) => ({ id: r.id, title: r.line.title, year: r.line.year, hint: r.line.hint })));
+    return true;
+  }
+
+  async function readFile(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 200_000) {
+      setError('That file is too big — use a plain .txt list.');
+      return;
+    }
+    setText(await file.text());
+  }
+
+  function researchRow(r: Row) {
+    if (!r.query.trim()) return;
+    resolve([{ id: r.id, title: r.query.trim(), year: r.line.year, hint: r.line.hint }]);
+  }
+
+  // What will actually be added: a chosen match that isn't already on JRC, first occurrence only.
+  const seen = new Set<string>();
+  const plan = rows.map((r) => {
+    const c = r.choice >= 0 ? r.candidates[r.choice] : undefined;
+    const k = c ? key(c) : '';
+    const dupe = !!c && seen.has(k);
+    if (c) seen.add(k);
+    return { r, c, ok: !!c && r.state === 'ready' && !c.alreadyAdded && !dupe, dupe };
+  });
+  const ready = plan.filter((p) => p.ok);
+  const searching = rows.filter((r) => r.state === 'searching').length;
+  const attention = plan.filter((p) => !p.ok && p.r.state !== 'searching').length;
+
+  async function confirm() {
+    let added = 0;
+    let failed = 0;
+    for (let i = 0; i < ready.length; i += 5) {
+      setBusy(`Adding ${Math.min(i + 5, ready.length)} of ${ready.length}…`);
+      const items = ready.slice(i, i + 5).map(({ r, c }) => ({
+        source: c!.source,
+        sourceId: c!.sourceId,
+        status: r.st,
+        rating: r.st !== 'none' && r.rating ? Number(r.rating) : null,
+      }));
+      const res = await fetch('/api/titles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      }).catch(() => null);
+      const data = res?.ok ? ((await res.json()) as { added: string[]; failed: string[] }) : null;
+      if (data) {
+        added += data.added.length;
+        failed += data.failed.length;
+      } else failed += items.length;
+    }
+    setBusy('');
+    if (failed && !added) {
+      setError('Couldn’t add those titles. Try again in a minute.');
+      return;
+    }
+    const last = ready[ready.length - 1]?.c?.tab ?? null;
+    onDone(last, added);
+  }
+
+  return (
+    <div className="overlay" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title" style={{ maxWidth: 820 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h2 id="import-title" className="display">
+            {stage === 'input' ? 'Import a list' : `Review ${rows.length} title${rows.length === 1 ? '' : 's'}`}
+          </h2>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose} disabled={!!busy} style={{ fontSize: 20 }}>
+            ×
+          </button>
+        </div>
+
+        {stage === 'input' && (
+          <>
+            <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
+              One title per line. <b>[v]</b> = finished, <b>[ ]</b> = not started, <b>⭐</b> before a finished title = 5 stars. Add a year or a hint in
+              brackets at the end to pick the right one, e.g. <b>(1999)</b>, <b>(USA)</b>, <b>(Korean)</b> or <b>(anime)</b>. You can check and change
+              everything before it&apos;s added.
+            </p>
+            <div
+              className={`dropzone${over ? ' over' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setOver(true);
+              }}
+              onDragLeave={() => setOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setOver(false);
+                readFile(e.dataTransfer.files[0]);
+              }}
+            >
+              <textarea aria-label="List to import" placeholder={EXAMPLE} value={text} onChange={(e) => setText(e.target.value)} />
+              <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <span className="muted">Paste above, or drop a .txt file here.</span>
+                <button type="button" className="btn" onClick={() => fileInput.current?.click()}>
+                  Choose file…
+                </button>
+                <input ref={fileInput} type="file" accept=".txt,text/plain" hidden onChange={(e) => readFile(e.target.files?.[0])} />
+              </div>
+            </div>
+            {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn primary" style={{ height: 42 }} disabled={!text.trim()} onClick={() => addLines(text)}>
+                Find these titles
+              </button>
+            </div>
+          </>
+        )}
+
+        {stage === 'review' && (
+          <>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {searching ? `Looking up ${searching} title${searching === 1 ? '' : 's'}… ` : ''}
+              Check each match, then change the status or rating if needed. Titles marked “Pick a match” won’t be added until you choose one.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {plan.map(({ r, c, ok, dupe }) => (
+                <div key={r.id} className={`imp-row${!ok && r.state !== 'searching' ? ' warn' : ''}`}>
+                  <div className="row" style={{ gap: 10, alignItems: 'flex-start', minWidth: 0 }}>
+                    {c?.poster ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img className="thumb" src={c.poster} alt="" />
+                    ) : (
+                      <div className="thumb row" style={{ justifyContent: 'center', fontWeight: 700, fontSize: 13 }}>
+                        {initials(c?.title ?? r.line.title)}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, flex: 1 }}>
+                      <span className="typed">
+                        You wrote: <b style={{ color: 'var(--fg)' }}>{r.line.title}</b>
+                        {r.line.year && <span className="hint">{r.line.year}</span>}
+                        {r.line.hint && <span className="hint">{r.line.hint}</span>}
+                      </span>
+                      {r.state === 'searching' ? (
+                        <span className="muted">Searching…</span>
+                      ) : r.candidates.length ? (
+                        <select aria-label={`Match for ${r.line.title}`} value={r.choice} onChange={(e) => update(r.id, { choice: Number(e.target.value) })}>
+                          <option value={-1}>— Pick a match (or leave to skip) —</option>
+                          {r.candidates.map((cand, i) => (
+                            <option key={key(cand)} value={i}>
+                              {label(cand)}
+                              {cand.alreadyAdded ? ' — already on JRC' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="flag warn" style={{ alignSelf: 'flex-start' }}>
+                          {r.state === 'error' ? 'Search failed — try again' : 'No match found — search differently'}
+                        </span>
+                      )}
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        {r.state === 'ready' && r.candidates.length > 0 && r.choice < 0 && <span className="flag warn">Pick a match</span>}
+                        {c?.alreadyAdded && <span className="flag dupe">Already on JRC — will be skipped</span>}
+                        {dupe && <span className="flag dupe">Listed twice — added once</span>}
+                      </div>
+                    </div>
+                  </div>
+                  <button type="button" className="icon-btn small" aria-label={`Remove ${r.line.title} from the list`} onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}>
+                    ×
+                  </button>
+                  <div className="imp-controls">
+                    <label>
+                      Status
+                      <select
+                        aria-label={`Status for ${r.line.title}`}
+                        value={r.st}
+                        onChange={(e) => update(r.id, { st: e.target.value as ProgressState, rating: e.target.value === 'none' ? '' : r.rating })}
+                      >
+                        <option value="none">Not started</option>
+                        <option value="prog">In progress</option>
+                        <option value="done">Finished</option>
+                      </select>
+                    </label>
+                    <label>
+                      My rating
+                      <select aria-label={`Rating for ${r.line.title}`} value={r.rating} disabled={r.st === 'none'} onChange={(e) => update(r.id, { rating: e.target.value })}>
+                        <option value="">{r.st === 'none' ? 'Not seen yet' : 'No rating'}</option>
+                        {RATINGS.map((x) => (
+                          <option key={x} value={x}>
+                            {x}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {r.editing || (r.state !== 'searching' && !r.candidates.length) ? (
+                      <form
+                        className="row"
+                        style={{ gap: 6 }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          researchRow(r);
+                        }}
+                      >
+                        <input aria-label={`Search again for ${r.line.title}`} value={r.query} onChange={(e) => update(r.id, { query: e.target.value })} style={{ width: 200 }} />
+                        <button type="submit" className="btn" style={{ height: 34 }} disabled={r.state === 'searching'}>
+                          Search
+                        </button>
+                      </form>
+                    ) : (
+                      <button type="button" className="btn ghost" style={{ height: 34 }} disabled={r.state === 'searching'} onClick={() => update(r.id, { editing: true })}>
+                        Search differently
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {!rows.length && <p className="muted" style={{ margin: 0 }}>The list is empty. Add some titles below.</p>}
+            </div>
+
+            <details>
+              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Add more titles to this list</summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+                <textarea aria-label="More titles" placeholder={EXAMPLE} value={more} onChange={(e) => setMore(e.target.value)} style={{ minHeight: 90 }} />
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <button type="button" className="btn" disabled={!more.trim()} onClick={() => addLines(more) && setMore('')}>
+                    Add to list
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
+            <div className="row" style={{ justifyContent: 'space-between', borderTop: '1px solid var(--bd)', paddingTop: 14, flexWrap: 'wrap' }}>
+              <span className="muted" aria-live="polite">
+                {busy || `${ready.length} ready${attention ? ` · ${attention} won’t be added` : ''}${searching ? ` · ${searching} still searching` : ''}`}
+              </span>
+              <button type="button" className="btn primary" style={{ height: 42 }} disabled={!ready.length || !!busy || searching > 0} onClick={confirm}>
+                {ready.length ? `Add ${ready.length} to JRC` : 'Add to JRC'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
