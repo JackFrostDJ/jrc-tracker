@@ -127,7 +127,7 @@ a { color: var(--mine); }
 .bubble { width: 44px; height: 44px; border-radius: 22px; border: 2px solid var(--bd); object-fit: cover; background: #2e3a55; color: #eceef2; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; }
 .counts { font-size: 13px; font-weight: 600; }
 .pill { font-size: 11px; padding: 3px 8px; border-radius: 6px; background: var(--sf2); color: var(--mu); }
-.desc { margin: 0; font-size: 13px; line-height: 1.55; opacity: 0.86; }
+.desc { margin: 0; }
 .owner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--bd); padding-top: 12px; font-size: 12px; color: var(--mu); }
 .owner-row label { display: flex; align-items: center; gap: 6px; }
 .owner-row select, .owner-row input { height: 32px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf2); font-size: 12px; padding: 0 6px; }
@@ -168,3 +168,18 @@ a { color: var(--mine); }
 .flag.warn { background: #3a2a12; color: #f2b23a; }
 [data-theme='light'] .flag.warn { background: #fbebd0; color: #7a4a06; }
 .flag.dupe { background: var(--sf2); color: var(--mu); }
+
+/* Even card layout: cards in a row share a height, long text folds behind "More", owner controls sit at the bottom */
+.grid { align-items: stretch; }
+.card { height: 100%; }
+.card .owner-row { margin-top: auto; }
+.poster { flex: 0 0 112px; width: 112px; height: 164px; }
+.poster.blank { flex-direction: column; gap: 6px; font-size: 30px; border: 1px dashed var(--bd); }
+.poster.blank small { font-size: 11px; font-weight: 500; color: var(--mu); }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.desc { font-size: 13px; line-height: 1.55; }
+.desc .clamp, .desc > div:first-child { opacity: 0.86; }
+.more { background: none; border: 0; padding: 2px 0 0; color: var(--ac); font-size: 12px; font-weight: 600; }
+.more-pill { border: 0; color: var(--fg); }
+.info h3 { overflow-wrap: anywhere; }
+.person span { overflow-wrap: anywhere; }

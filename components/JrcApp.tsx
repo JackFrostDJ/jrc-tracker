@@ -76,7 +76,14 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
     [q, f, owner],
   );
 
-  const items = useMemo(() => titles.filter((t) => t.tab === tab && match(t, true)), [titles, tab, match]);
+  // Each tab is always in alphabetical order.
+  const items = useMemo(
+    () =>
+      titles
+        .filter((t) => t.tab === tab && match(t, true))
+        .sort((a, b) => a.meta.title.localeCompare(b.meta.title, undefined, { sensitivity: 'base', numeric: true })),
+    [titles, tab, match],
+  );
 
   const options = useMemo(() => {
     const uniq = (list: string[]) => ['All', ...[...new Set(list)].filter(Boolean).sort()];

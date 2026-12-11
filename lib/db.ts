@@ -49,7 +49,7 @@ function toTitle(r: Row): Title {
 /** A change in this string between syncs means the source released something new. */
 export function fingerprint(f: Fetched): string {
   const m = f.meta;
-  return JSON.stringify([m.status, m.totalEpisodes, m.seasons.map((s) => s.episodes), m.chapters, m.latestChapter]);
+  return JSON.stringify([m.status, m.totalEpisodes, m.seasons.map((s) => s.episodes), m.chapters, m.latestChapter, m.latestEpisode ?? null]);
 }
 
 export async function listTitles(): Promise<Title[]> {
@@ -95,16 +95,17 @@ export async function countStale(before: Date): Promise<number> {
   return rows[0]?.n ?? 0;
 }
 
-/** Saves fresh metadata. Marks the title UPDATED only when its fingerprint changed. */
-export async function saveSynced(row: Row, f: Fetched) {
-  const fp = fingerprint(f);
-  const changed = fp !== row.fingerprint;
+/**
+ * Saves fresh metadata. `updated` sets the UPDATED banner; `progress`, when given,
+ * replaces Joel's progress (Finished → Watching/Reading at the first new episode).
+ */
+export async function saveSynced(row: Row, f: Fetched, updated: boolean, progress: Progress | null) {
   await sql()`
     update titles set meta = ${JSON.stringify(f.meta)}::jsonb, tab = ${f.tab}, kind = ${f.kind},
-      fingerprint = ${fp}, synced_at = now(),
-      updated_at = case when ${changed} then now() else updated_at end
+      fingerprint = ${fingerprint(f)}, synced_at = now(),
+      updated_at = case when ${updated} then now() else updated_at end,
+      progress = case when ${progress != null} then ${JSON.stringify(progress ?? {})}::jsonb else progress end
     where id = ${row.id}`;
-  return changed;
 }
 
 export async function touchSynced(id: number) {

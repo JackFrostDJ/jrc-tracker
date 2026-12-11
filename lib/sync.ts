@@ -1,6 +1,7 @@
 import 'server-only';
 import { fetchDetails } from './catalog';
 import { countStale, saveSynced, stalest, touchSynced } from './db';
+import { compareReleases, progressAfter } from './releases';
 
 export interface SyncResult {
   synced: number;
@@ -24,7 +25,9 @@ export async function syncBatch(since: Date, budgetMs: number): Promise<SyncResu
       if (Date.now() - started >= budgetMs) break;
       try {
         const fresh = await fetchDetails(row.source, row.source_id);
-        if (await saveSynced(row, fresh)) out.updated++;
+        const change = compareReleases(row.meta, fresh.meta, fresh.tab);
+        await saveSynced(row, fresh, change.updated, progressAfter(row.progress ?? { st: 'none' }, change));
+        if (change.updated) out.updated++;
         out.synced++;
       } catch (err) {
         console.error(`Sync failed for ${row.source}:${row.source_id}`, err);

@@ -81,12 +81,13 @@ export function countsOf(t: Title): { line: string; chips: string[] } {
     if (m.latestChapter) return { line: `Ongoing · up to Ch. ${m.latestChapter}`, chips };
     return { line: m.status === 'TBA' ? 'Not released yet' : 'Ongoing', chips };
   }
+  const latest = m.status === 'Releasing' && m.latestEpisode ? [`Latest: S${m.latestEpisode.season} · E${m.latestEpisode.episode}`] : [];
   if (m.seasons.length) {
     const total = m.totalEpisodes ?? m.seasons.reduce((n, s) => n + s.episodes, 0);
     const n = m.seasons.length;
     return {
       line: `${n} season${n > 1 ? 's' : ''} · ${total} episodes`,
-      chips: n > 1 ? m.seasons.map((s) => `S${s.number} · ${s.episodes} eps`) : [],
+      chips: [...latest, ...(n > 1 ? m.seasons.map((s) => `S${s.number} · ${s.episodes} eps`) : [])],
     };
   }
   if (m.totalEpisodes) return { line: `${m.totalEpisodes} episodes`, chips: [] };

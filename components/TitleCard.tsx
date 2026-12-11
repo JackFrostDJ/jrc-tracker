@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Progress, Title } from '@/lib/types';
 import { RATINGS } from '@/lib/types';
-import { EyeOffIcon, Stars, countsOf, fmt1, initials, within24h } from './bits';
+import { EyeOffIcon, Stars, countsOf, fmt1, within24h } from './bits';
+import { Bubble, Clamp, Poster } from './CardBits';
 
 
 
@@ -25,6 +26,7 @@ export default function TitleCard({ t, owner, selecting, checked, onToggle, onPr
   const unit = t.tab === 'movies' ? 'movie' : t.tab === 'webtoons' ? 'ch' : 'ep';
   const multiSeason = unit === 'ep' && m.seasons.length > 1;
   const { line, chips } = countsOf(t);
+  const [showAllChips, setShowAllChips] = useState(false);
 
   // The episode/chapter box saves shortly after you stop typing.
   const [num, setNum] = useState(t.progress.num ? String(t.progress.num) : '');
@@ -72,14 +74,7 @@ export default function TitleCard({ t, owner, selecting, checked, onToggle, onPr
       )}
 
       <div className="top">
-        {m.poster ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img className="poster" src={m.poster} alt={`${m.title} poster`} loading="lazy" />
-        ) : (
-          <div className="poster blank display" aria-hidden="true">
-            {initials(m.title)}
-          </div>
-        )}
+        <Poster src={m.poster} title={m.title} />
         <div className="info">
           <h3 className="display">
             <a href={m.link} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>
@@ -131,24 +126,17 @@ export default function TitleCard({ t, owner, selecting, checked, onToggle, onPr
       )}
 
       {m.altTitles.length > 0 && (
-        <div className="aka">
+        <Clamp lines={2} className="aka">
           <b>Also known as </b>
           {m.altTitles.join('  ·  ')}
-        </div>
+        </Clamp>
       )}
 
       {t.tab !== 'webtoons' && m.cast.length > 0 && (
         <div className="cast">
           {m.cast.map((p) => (
             <div key={p.name} className="person">
-              {p.photo ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img className="bubble" src={p.photo} alt="" loading="lazy" />
-              ) : (
-                <div className="bubble" aria-hidden="true">
-                  {initials(p.name)}
-                </div>
-              )}
+              <Bubble src={p.photo} name={p.name} />
               <span>{p.name}</span>
             </div>
           ))}
@@ -159,16 +147,25 @@ export default function TitleCard({ t, owner, selecting, checked, onToggle, onPr
         <div className="counts">{line}</div>
         {chips.length > 0 && (
           <div className="chips">
-            {chips.map((c) => (
+            {(showAllChips ? chips : chips.slice(0, 6)).map((c) => (
               <span key={c} className="pill">
                 {c}
               </span>
             ))}
+            {chips.length > 6 && (
+              <button type="button" className="pill more-pill" onClick={() => setShowAllChips(!showAllChips)} aria-expanded={showAllChips}>
+                {showAllChips ? 'Show less' : `+${chips.length - 6} more`}
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {m.description && <p className="desc">{m.description}</p>}
+      {m.description && (
+        <Clamp lines={4} className="desc">
+          {m.description}
+        </Clamp>
+      )}
 
       {owner && !selecting && (
         <div className="owner-row">

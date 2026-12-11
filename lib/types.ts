@@ -35,6 +35,8 @@ export interface Meta {
   cast: Person[];
   seasons: Season[];
   totalEpisodes: number | null;
+  /** Newest episode that has aired (TMDB shows). Undefined on titles saved before this existed. */
+  latestEpisode?: { season: number; episode: number } | null;
   runtimeMin: number | null;
   chapters: number | null;
   latestChapter: number | null;

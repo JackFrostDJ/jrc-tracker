@@ -119,6 +119,7 @@ interface TvDetails extends Common {
   first_air_date: string;
   last_air_date: string | null;
   number_of_episodes: number | null;
+  last_episode_to_air: { season_number: number; episode_number: number } | null;
   seasons: { season_number: number; episode_count: number }[];
   external_ids: { imdb_id: string | null };
   aggregate_credits: { cast: { name: string; profile_path: string | null }[] };
@@ -206,6 +207,9 @@ export async function tmdbDetails(type: TmdbType, id: string): Promise<TmdbFetch
       cast: d.aggregate_credits.cast.slice(0, 4).map((c) => ({ name: c.name, photo: img(c.profile_path, 'w185') })),
       seasons,
       totalEpisodes: d.number_of_episodes ?? seasons.reduce((n, s) => n + s.episodes, 0),
+      latestEpisode: d.last_episode_to_air
+        ? { season: d.last_episode_to_air.season_number, episode: d.last_episode_to_air.episode_number }
+        : null,
       runtimeMin: null,
       chapters: null,
       latestChapter: null,
