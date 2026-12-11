@@ -15,12 +15,16 @@ export async function searchAll(q: string, tabs: Tab[]): Promise<{ results: Sear
     const hit = await lookupImdb(imdbId).catch(() => null);
     return { results: hit ? [hit] : [], errors: hit ? [] : ['IMDb lookup found nothing'] };
   }
+  // "The Quest (2014)" → search "The Quest" for 2014 first.
+  const yearMatch = /\s*\((19|20)\d{2}\)\s*$/.exec(q);
+  const year = yearMatch ? yearMatch[0].replace(/\D/g, '') : undefined;
+  const title = yearMatch ? q.slice(0, yearMatch.index).trim() || q : q;
   const want = new Set(tabs);
   const jobs: { name: string; run: Promise<SearchResult[]> }[] = [];
-  if (want.has('movies')) jobs.push({ name: 'TMDB movies', run: searchTmdb(q, 'movie') });
-  if (want.has('shows')) jobs.push({ name: 'TMDB shows', run: searchTmdb(q, 'tv') });
-  if (want.has('movies') || want.has('shows')) jobs.push({ name: 'MyAnimeList', run: searchJikan(q) });
-  if (want.has('webtoons')) jobs.push({ name: 'AniList', run: searchAniList(q) });
+  if (want.has('movies')) jobs.push({ name: 'TMDB movies', run: searchTmdb(title, 'movie', { year, limit: 10 }) });
+  if (want.has('shows')) jobs.push({ name: 'TMDB shows', run: searchTmdb(title, 'tv', { year, limit: 10 }) });
+  if (want.has('movies') || want.has('shows')) jobs.push({ name: 'MyAnimeList', run: searchJikan(title) });
+  if (want.has('webtoons')) jobs.push({ name: 'AniList', run: searchAniList(title) });
 
   const settled = await Promise.allSettled(jobs.map((j) => j.run));
   const results: SearchResult[] = [];
@@ -29,6 +33,20 @@ export async function searchAll(q: string, tabs: Tab[]): Promise<{ results: Sear
     if (s.status === 'fulfilled') results.push(...s.value.filter((r) => want.has(r.tab)));
     else errors.push(`${jobs[i].name} search failed`);
   });
+
+  // Nothing close on the usual sites? Try IMDb (via OMDb) for films and shows only IMDb lists.
+  const close = results.some((r) => scoreCandidate(r, { title, year }, 0).titleScore >= 3);
+  if (!close && (want.has('movies') || want.has('shows'))) {
+    try {
+      let hits = await searchOmdb(title, year);
+      if (!hits.length && year) hits = await searchOmdb(title);
+      const mapped = await Promise.all(hits.slice(0, 5).map((h) => withTimeout(findByImdbId(h.sourceId), 8000, null).then((t) => t ?? h)));
+      const seen = new Set(results.map((r) => `${r.source}:${r.sourceId}`));
+      results.unshift(...mapped.filter((r) => want.has(r.tab) && !seen.has(`${r.source}:${r.sourceId}`)));
+    } catch {
+      errors.push('IMDb search failed');
+    }
+  }
 
   // Interleave sources so the best hit from each site is near the top.
   const bySource = new Map<string, SearchResult[]>();
