@@ -71,8 +71,14 @@ export interface SearchResult {
   year: string;
   poster: string | null;
   via: string;
+  /** Display names, used to match hints like "(USA)" when importing a list. */
+  region?: string;
+  language?: string;
   alreadyAdded?: boolean;
 }
+
+export type ProgressState = Progress['st'];
+export const RATINGS = ['0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
 
 /** What the provider layer returns for one title. */
 export interface Fetched {

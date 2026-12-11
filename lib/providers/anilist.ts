@@ -41,6 +41,8 @@ export async function searchAniList(q: string): Promise<SearchResult[]> {
       year: m.startDate.year ? String(m.startDate.year) : '',
       poster: m.coverImage.medium,
       via: 'AniList',
+      region: webtoonOrigin(m.countryOfOrigin).region,
+      language: webtoonOrigin(m.countryOfOrigin).language,
     }));
 }
 

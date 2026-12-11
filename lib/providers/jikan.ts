@@ -49,6 +49,8 @@ export async function searchJikan(q: string): Promise<SearchResult[]> {
       year: years(a),
       poster: a.images.jpg.image_url,
       via: 'MyAnimeList',
+      region: 'Japan',
+      language: 'Japanese',
     }));
 }
 

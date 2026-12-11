@@ -12,18 +12,24 @@ export async function GET() {
   return Response.json({ titles: titles.map((t) => forViewer(t, owner)), owner });
 }
 
-/** Body: { items: [{ source, sourceId, rating: number | null }] } — rating null means "not seen yet". */
+/**
+ * Body: { items: [{ source, sourceId, rating: number | null, status?: 'none' | 'prog' | 'done' }] }.
+ * Without a status, a rating means "finished" and no rating means "not started".
+ * A rating is only kept when the status isn't "none".
+ */
 export async function POST(req: Request) {
   const denied = await requireOwner();
   if (denied) return denied;
   const body = (await req.json().catch(() => null)) as { items?: unknown } | null;
-  const items = Array.isArray(body?.items) ? body.items.slice(0, 20) : [];
+  const items = Array.isArray(body?.items) ? body.items.slice(0, 25) : [];
   const have = await existingKeys();
   const added: string[] = [];
   const failed: string[] = [];
   for (const raw of items) {
-    const it = raw as { source?: unknown; sourceId?: unknown; rating?: unknown };
-    const rating = parseRating(it.rating ?? null);
+    const it = raw as { source?: unknown; sourceId?: unknown; rating?: unknown; status?: unknown };
+    const parsed = parseRating(it.rating ?? null);
+    const status = it.status === 'none' || it.status === 'prog' || it.status === 'done' ? it.status : parsed == null ? 'none' : 'done';
+    const rating = status === 'none' ? null : parsed;
     if (!isSource(it.source) || typeof it.sourceId !== 'string' || rating === undefined) {
       failed.push(String(it.sourceId ?? '?'));
       continue;
@@ -31,8 +37,7 @@ export async function POST(req: Request) {
     if (have.has(`${it.source}:${it.sourceId}`)) continue;
     try {
       const f = await fetchDetails(it.source, it.sourceId);
-      // Giving a rating while adding means you've seen it.
-      await insertTitle(it.source, it.sourceId, f, rating, rating == null ? { st: 'none' } : { st: 'done' });
+      await insertTitle(it.source, it.sourceId, f, rating, { st: status });
       added.push(f.meta.title);
     } catch (err) {
       console.error('Add failed', it.source, it.sourceId, err);

@@ -53,6 +53,8 @@ export async function searchTmdb(q: string, type: TmdbType): Promise<SearchResul
         year: (r.release_date ?? r.first_air_date ?? '').slice(0, 4),
         poster: img(r.poster_path, 'w92'),
         via: asianLive ? 'TMDB + MyDramaList' : 'TMDB + OMDb',
+        region: r.origin_country?.[0] ? regionName(r.origin_country[0]) : undefined,
+        language: languageName(r.original_language),
       } satisfies SearchResult;
     });
 }
