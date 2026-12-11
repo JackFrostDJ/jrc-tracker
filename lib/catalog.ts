@@ -3,13 +3,18 @@ import { aniListDetails, searchAniList } from './providers/anilist';
 import { jikanDetails, searchJikan } from './providers/jikan';
 import { latestChapter } from './providers/mangaupdates';
 import { mdlRating } from './providers/mdl';
-import { imdbRating } from './providers/omdb';
-import { searchTmdb, tmdbDetails } from './providers/tmdb';
+import { imdbIdFrom, imdbRating, omdbBrief, omdbDetails, searchOmdb } from './providers/omdb';
+import { findByImdbId, searchTmdb, tmdbDetails } from './providers/tmdb';
 import { hintTargets, scoreCandidate, type Wanted } from './match';
 import type { Fetched, SearchResult, Source, Tab } from './types';
 
 /** Searches every site that feeds the ticked tabs, in parallel. A site that fails is skipped, not fatal. */
 export async function searchAll(q: string, tabs: Tab[]): Promise<{ results: SearchResult[]; errors: string[] }> {
+  const imdbId = imdbIdFrom(q);
+  if (imdbId) {
+    const hit = await lookupImdb(imdbId).catch(() => null);
+    return { results: hit ? [hit] : [], errors: hit ? [] : ['IMDb lookup found nothing'] };
+  }
   const want = new Set(tabs);
   const jobs: { name: string; run: Promise<SearchResult[]> }[] = [];
   if (want.has('movies')) jobs.push({ name: 'TMDB movies', run: searchTmdb(q, 'movie') });
@@ -34,6 +39,12 @@ export async function searchAll(q: string, tabs: Tab[]): Promise<{ results: Sear
   return { results: mixed.slice(0, 24), errors };
 }
 
+/** An IMDb id → the TMDB entry when TMDB has it (richer data), else the IMDb entry itself. */
+export async function lookupImdb(imdbId: string): Promise<SearchResult | null> {
+  const viaTmdb = await findByImdbId(imdbId).catch(() => null);
+  return viaTmdb ?? omdbBrief(imdbId);
+}
+
 /** Full metadata for one title, with the official rating from the right site for its kind. */
 export async function fetchDetails(source: Source, id: string): Promise<Fetched> {
   switch (source) {
@@ -52,6 +63,8 @@ export async function fetchDetails(source: Source, id: string): Promise<Fetched>
     }
     case 'mal':
       return jikanDetails(id);
+    case 'imdb':
+      return omdbDetails(id);
     case 'anilist': {
       const f = await aniListDetails(id);
       if (f.meta.chapters == null && f.meta.status !== 'TBA') {
@@ -79,6 +92,11 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
  */
 export async function searchForImport(want: Wanted): Promise<{ results: SearchResult[]; failed: boolean }> {
   const LIMIT = 10_000;
+  const imdbId = imdbIdFrom(want.title);
+  if (imdbId) {
+    const hit = await withTimeout(lookupImdb(imdbId), LIMIT, null);
+    return { results: hit ? [hit] : [], failed: false };
+  }
   const targets = hintTargets(want.hint);
   let failedSites = 0;
   const guard = (p: Promise<SearchResult[]>) =>
@@ -96,14 +114,24 @@ export async function searchForImport(want: Wanted): Promise<{ results: SearchRe
       }
       return r;
     });
-  const tmdb = () => Promise.all([guard(searchTmdb(want.title, 'tv')), guard(searchTmdb(want.title, 'movie'))]).then((x) => x.flat());
+  const tmdbOnce = (year?: string) =>
+    Promise.all([guard(searchTmdb(want.title, 'tv', { year, limit: 20 })), guard(searchTmdb(want.title, 'movie', { year, limit: 20 }))]).then((x) => x.flat());
+  // With a year, ask TMDB for that year first (common titles have dozens of namesakes), then without it.
+  const tmdb = async () => {
+    const first = await tmdbOnce(want.year);
+    if (!want.year || first.some(isExact)) return first;
+    return first.concat(await tmdbOnce());
+  };
+  const isExact = (r: SearchResult) => scoreCandidate(r, want, 0).titleScore === 6;
   const anilist = () => guard(searchAniList(want.title));
   const jikan = () => guard(searchJikan(want.title));
 
   let results: SearchResult[];
   let asked: number;
   if (targets) {
-    const jobs = [targets.tmdb ? tmdb() : null, targets.anilist ? anilist() : null, targets.jikan ? jikan() : null].filter(Boolean) as Promise<SearchResult[]>[];
+    const jobs = [targets.tmdb ? tmdb() : null, targets.anilist ? anilist() : null, targets.jikan ? jikan() : null].filter(Boolean) as Promise<
+      SearchResult[]
+    >[];
     asked = (targets.tmdb ? 2 : 0) + (targets.anilist ? 1 : 0) + (targets.jikan ? 1 : 0);
     results = (await Promise.all(jobs)).flat();
   } else {
@@ -114,6 +142,14 @@ export async function searchForImport(want: Wanted): Promise<{ results: SearchRe
       results = results.concat(...(await Promise.all([anilist(), jikan()])));
       asked += 2;
     }
+  }
+
+  // Last resort: IMDb (via OMDb) for titles none of the other sites list.
+  if (!results.some((r) => scoreCandidate(r, want, 0).titleScore >= 3)) {
+    const hits = await guard(searchOmdb(want.title, want.year).then((h) => (h.length || !want.year ? h : searchOmdb(want.title))));
+    const mapped = await Promise.all(hits.slice(0, 4).map((h) => withTimeout(findByImdbId(h.sourceId), LIMIT, null).then((t) => t ?? h)));
+    const seen = new Set(results.map((r) => `${r.source}:${r.sourceId}`));
+    results = results.concat(mapped.filter((r) => !seen.has(`${r.source}:${r.sourceId}`)));
   }
   return { results, failed: !results.length && failedSites >= asked };
 }

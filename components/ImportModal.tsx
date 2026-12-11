@@ -181,7 +181,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
             <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
               One title per line. <b>[v]</b> = finished, <b>[ ]</b> = not started, <b>⭐</b> before a finished title = 5 stars. Add a year or a hint in
               brackets at the end to pick the right one, e.g. <b>(1999)</b>, <b>(USA)</b>, <b>(Korean)</b> or <b>(anime)</b>. You can check and change
-              everything before it&apos;s added.
+              everything before it&apos;s added. Can&apos;t find something? Paste its IMDb link on the line instead of the title.
             </p>
             <div
               className={`dropzone${over ? ' over' : ''}`}
@@ -298,7 +298,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
                           researchRow(r);
                         }}
                       >
-                        <input aria-label={`Search again for ${r.line.title}`} value={r.query} onChange={(e) => update(r.id, { query: e.target.value })} style={{ width: 200 }} />
+                        <input aria-label={`Search again for ${r.line.title}`} placeholder="Title or IMDb link" value={r.query} onChange={(e) => update(r.id, { query: e.target.value })} style={{ width: 200 }} />
                         <button type="submit" className="btn" style={{ height: 34 }} disabled={r.state === 'searching'}>
                           Search
                         </button>

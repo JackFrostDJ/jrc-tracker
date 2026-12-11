@@ -2,6 +2,7 @@ import { requireOwner } from '@/lib/auth';
 import { searchForImport } from '@/lib/catalog';
 import { existingKeys } from '@/lib/db';
 import { rankCandidates } from '@/lib/match';
+import { imdbIdFrom } from '@/lib/providers/omdb';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -33,6 +34,8 @@ export async function POST(req: Request) {
       const found = await Promise.race([searchForImport(want).catch(() => null), timedOut]);
       if (!found) return { candidates: [], best: null, error: 'Search timed out' };
       const ranked = rankCandidates(found.results, want);
+      // A pasted IMDb link names the exact title, so its single hit is the match.
+      if (imdbIdFrom(title) && ranked.candidates.length) ranked.best = 0;
       return {
         candidates: ranked.candidates.map((c) => ({ ...c, alreadyAdded: have.has(`${c.source}:${c.sourceId}`) })),
         best: ranked.best,

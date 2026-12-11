@@ -143,7 +143,7 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
             style={{ flex: 1, minWidth: 0 }}
             type="search"
             aria-label="Title to search for"
-            placeholder="Type a title — partial is fine"
+            placeholder="Type a title (partial is fine) or paste an IMDb link"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             autoFocus

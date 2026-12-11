@@ -1,7 +1,7 @@
 export type Tab = 'movies' | 'shows' | 'webtoons';
 export type Kind = 'Animated' | 'Live-Action' | 'Anime' | 'Drama' | 'Series' | 'Manga' | 'Manhwa' | 'Manhua';
 export type Status = 'TBA' | 'Releasing' | 'Completed' | 'Hiatus' | 'Cancelled';
-export type Source = 'tmdb-movie' | 'tmdb-tv' | 'mal' | 'anilist';
+export type Source = 'tmdb-movie' | 'tmdb-tv' | 'mal' | 'anilist' | 'imdb';
 
 export const TABS: Tab[] = ['movies', 'shows', 'webtoons'];
 export const KINDS: Record<Tab, Kind[]> = {

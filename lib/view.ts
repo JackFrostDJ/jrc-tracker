@@ -7,7 +7,7 @@ export function forViewer(t: Title, owner: boolean): Title {
   return { ...t, progress: { st: t.progress.st === 'none' ? 'none' : 'done' } };
 }
 
-const SOURCES: Source[] = ['tmdb-movie', 'tmdb-tv', 'mal', 'anilist'];
+const SOURCES: Source[] = ['tmdb-movie', 'tmdb-tv', 'mal', 'anilist', 'imdb'];
 export const isSource = (v: unknown): v is Source => SOURCES.includes(v as Source);
 export const isTab = (v: unknown): v is Tab => TABS.includes(v as Tab);
 

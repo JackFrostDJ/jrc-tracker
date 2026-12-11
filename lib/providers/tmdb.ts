@@ -35,28 +35,42 @@ function classify(type: TmdbType, lang: string, region: string | undefined, anim
 /** Japanese animation comes from MyAnimeList instead, so it is left out here to avoid duplicates. */
 const isAnime = (lang: string, animated: boolean) => animated && lang === 'ja';
 
-export async function searchTmdb(q: string, type: TmdbType): Promise<SearchResult[]> {
-  const url = `${BASE}/search/${type}?query=${encodeURIComponent(q)}&include_adult=false&page=1`;
+function toResult(r: SearchItem, type: TmdbType): SearchResult {
+  const animated = (r.genre_ids ?? []).includes(ANIMATION);
+  const { kind, asianLive } = classify(type, r.original_language, r.origin_country?.[0], animated);
+  return {
+    source: type === 'movie' ? 'tmdb-movie' : 'tmdb-tv',
+    sourceId: String(r.id),
+    tab: type === 'movie' ? 'movies' : 'shows',
+    kind,
+    title: r.title ?? r.name ?? 'Untitled',
+    year: (r.release_date ?? r.first_air_date ?? '').slice(0, 4),
+    poster: img(r.poster_path, 'w92'),
+    via: asianLive ? 'TMDB + MyDramaList' : 'TMDB + OMDb',
+    region: r.origin_country?.[0] ? regionName(r.origin_country[0]) : undefined,
+    language: languageName(r.original_language),
+  } satisfies SearchResult;
+}
+
+/** `year` narrows to that release / first-air year; `limit` caps how many come back. */
+export async function searchTmdb(q: string, type: TmdbType, opts: { year?: string; limit?: number } = {}): Promise<SearchResult[]> {
+  const yearParam = opts.year ? `&${type === 'tv' ? 'first_air_date_year' : 'year'}=${encodeURIComponent(opts.year)}` : '';
+  const url = `${BASE}/search/${type}?query=${encodeURIComponent(q)}&include_adult=false&page=1${yearParam}`;
   const data = await getJson<{ results: SearchItem[] }>(url, { headers: headers() });
   return data.results
-    .filter((r) => !isAnime(r.original_language, r.genre_ids.includes(ANIMATION)))
-    .slice(0, 8)
-    .map((r) => {
-      const animated = r.genre_ids.includes(ANIMATION);
-      const { kind, asianLive } = classify(type, r.original_language, r.origin_country?.[0], animated);
-      return {
-        source: type === 'movie' ? 'tmdb-movie' : 'tmdb-tv',
-        sourceId: String(r.id),
-        tab: type === 'movie' ? 'movies' : 'shows',
-        kind,
-        title: r.title ?? r.name ?? 'Untitled',
-        year: (r.release_date ?? r.first_air_date ?? '').slice(0, 4),
-        poster: img(r.poster_path, 'w92'),
-        via: asianLive ? 'TMDB + MyDramaList' : 'TMDB + OMDb',
-        region: r.origin_country?.[0] ? regionName(r.origin_country[0]) : undefined,
-        language: languageName(r.original_language),
-      } satisfies SearchResult;
-    });
+    .filter((r) => !isAnime(r.original_language, (r.genre_ids ?? []).includes(ANIMATION)))
+    .slice(0, opts.limit ?? 8)
+    .map((r) => toResult(r, type));
+}
+
+/** Finds the TMDB entry for an IMDb id (tt1234567), if TMDB has one. */
+export async function findByImdbId(imdbId: string): Promise<SearchResult | null> {
+  const data = await getJson<{ movie_results: SearchItem[]; tv_results: SearchItem[] }>(`${BASE}/find/${encodeURIComponent(imdbId)}?external_source=imdb_id`, {
+    headers: headers(),
+  });
+  if (data.tv_results?.[0]) return toResult(data.tv_results[0], 'tv');
+  if (data.movie_results?.[0]) return toResult(data.movie_results[0], 'movie');
+  return null;
 }
 
 const GENRE_FIX: Record<string, string> = { 'Science Fiction': 'Sci-Fi', 'TV Movie': 'TV Movie' };
@@ -173,9 +187,7 @@ export async function tmdbDetails(type: TmdbType, id: string): Promise<TmdbFetch
   const status = tvStatus(d.status);
   const start = (d.first_air_date ?? '').slice(0, 4);
   const end = status === 'Completed' || status === 'Cancelled' ? (d.last_air_date ?? '').slice(0, 4) : '';
-  const seasons = d.seasons
-    .filter((s) => s.season_number > 0 && s.episode_count > 0)
-    .map((s) => ({ number: s.season_number, episodes: s.episode_count }));
+  const seasons = d.seasons.filter((s) => s.season_number > 0 && s.episode_count > 0).map((s) => ({ number: s.season_number, episodes: s.episode_count }));
   return {
     kind,
     asianLive,
