@@ -44,6 +44,9 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
   const [more, setMore] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [over, setOver] = useState(false);
+  const [listType, setListType] = useState('');
+  // A line's own hint wins; otherwise the list type (if any) steers the match.
+  const hintFor = (line: ParsedLine) => line.hint ?? (listType || undefined);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -81,7 +84,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
   }
 
   const failedRows = rows.filter((r) => r.state === 'error');
-  const retryFailed = () => resolve(failedRows.map((r) => ({ id: r.id, title: r.query.trim() || r.line.title, year: r.line.year, hint: r.line.hint })));
+  const retryFailed = () => resolve(failedRows.map((r) => ({ id: r.id, title: r.query.trim() || r.line.title, year: r.line.year, hint: hintFor(r.line) })));
 
   function addLines(source: string) {
     const lines = parseList(source);
@@ -93,7 +96,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
     const created = lines.map(newRow);
     setRows((rs) => [...rs, ...created]);
     setStage('review');
-    resolve(created.map((r) => ({ id: r.id, title: r.line.title, year: r.line.year, hint: r.line.hint })));
+    resolve(created.map((r) => ({ id: r.id, title: r.line.title, year: r.line.year, hint: hintFor(r.line) })));
     return true;
   }
 
@@ -108,7 +111,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
 
   function researchRow(r: Row) {
     if (!r.query.trim()) return;
-    resolve([{ id: r.id, title: r.query.trim(), year: r.line.year, hint: r.line.hint }]);
+    resolve([{ id: r.id, title: r.query.trim(), year: r.line.year, hint: hintFor(r.line) }]);
   }
 
   // What will actually be added: a chosen match that isn't already on JRC, first occurrence only.
@@ -180,7 +183,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
           <>
             <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
               One title per line. <b>[v]</b> = finished, <b>[ ]</b> = not started, <b>⭐</b> before a finished title = 5 stars. Add a year or a hint in
-              brackets at the end to pick the right one, e.g. <b>(1999)</b>, <b>(USA)</b>, <b>(Korean)</b> or <b>(anime)</b>. You can check and change
+              brackets at the end to pick the right one, e.g. <b>(1999)</b>, <b>(USA)</b>, <b>(Korean)</b>, <b>(anime)</b> or <b>(manga)</b>. If the whole list is one kind, pick it below. You can check and change
               everything before it&apos;s added. Can&apos;t find something? Paste its IMDb link on the line instead of the title.
             </p>
             <div
@@ -206,7 +209,17 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
               </div>
             </div>
             {error && <p className="error" style={{ margin: 0 }}>{error}</p>}
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <label className="row muted" style={{ gap: 8, fontSize: 13 }}>
+                This list is
+                <select className="text" style={{ height: 36 }} value={listType} onChange={(e) => setListType(e.target.value)} aria-label="What this list contains">
+                  <option value="">A mix (I&apos;ll guess each title)</option>
+                  <option value="anime">Anime</option>
+                  <option value="webtoon">Manga / manhwa / manhua</option>
+                  <option value="movie">Movies</option>
+                  <option value="show">TV shows &amp; dramas</option>
+                </select>
+              </label>
               <button type="button" className="btn primary" style={{ height: 42 }} disabled={!text.trim()} onClick={() => addLines(text)}>
                 Find these titles
               </button>
@@ -318,7 +331,17 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
               <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Add more titles to this list</summary>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
                 <textarea aria-label="More titles" placeholder={EXAMPLE} value={more} onChange={(e) => setMore(e.target.value)} style={{ minHeight: 90 }} />
-                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  <label className="row muted" style={{ gap: 8, fontSize: 13 }}>
+                This list is
+                <select className="text" style={{ height: 36 }} value={listType} onChange={(e) => setListType(e.target.value)} aria-label="What this list contains">
+                  <option value="">A mix (I&apos;ll guess each title)</option>
+                  <option value="anime">Anime</option>
+                  <option value="webtoon">Manga / manhwa / manhua</option>
+                  <option value="movie">Movies</option>
+                  <option value="show">TV shows &amp; dramas</option>
+                </select>
+              </label>
                   <button type="button" className="btn" disabled={!more.trim()} onClick={() => addLines(more) && setMore('')}>
                     Add to list
                   </button>

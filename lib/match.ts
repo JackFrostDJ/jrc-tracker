@@ -132,6 +132,8 @@ export function scoreCandidate(c: SearchResult, want: Wanted, rankInSource: numb
   }
 
   score += Math.max(0, 2 - rankInSource * 0.5); // each site already sorts by relevance
+  // No hint and the same name exists as an anime/show and as its manga: the screen version wins the tie.
+  if (!want.hint && c.tab !== 'webtoons') score += 0.75;
   return { score, titleScore };
 }
 

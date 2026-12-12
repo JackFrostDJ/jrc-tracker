@@ -29,10 +29,11 @@ interface SearchItem {
 function classify(type: TmdbType, lang: string, region: string | undefined, animated: boolean): { kind: Kind; asianLive: boolean } {
   const asianLive = !animated && isAsian(lang, region);
   if (type === 'movie') return { kind: animated ? 'Animated' : 'Live-Action', asianLive };
+  if (animated && lang === 'ja') return { kind: 'Anime', asianLive };
   return { kind: asianLive ? 'Drama' : 'Series', asianLive };
 }
 
-/** Japanese animation comes from MyAnimeList instead, so it is left out here to avoid duplicates. */
+/** Japanese animation normally comes from MyAnimeList; TMDB's copies are only used when MyAnimeList can't answer. */
 const isAnime = (lang: string, animated: boolean) => animated && lang === 'ja';
 
 function toResult(r: SearchItem, type: TmdbType): SearchResult {
@@ -53,12 +54,12 @@ function toResult(r: SearchItem, type: TmdbType): SearchResult {
 }
 
 /** `year` narrows to that release / first-air year; `limit` caps how many come back. */
-export async function searchTmdb(q: string, type: TmdbType, opts: { year?: string; limit?: number } = {}): Promise<SearchResult[]> {
+export async function searchTmdb(q: string, type: TmdbType, opts: { year?: string; limit?: number; includeAnime?: boolean } = {}): Promise<SearchResult[]> {
   const yearParam = opts.year ? `&${type === 'tv' ? 'first_air_date_year' : 'year'}=${encodeURIComponent(opts.year)}` : '';
   const url = `${BASE}/search/${type}?query=${encodeURIComponent(q)}&include_adult=false&page=1${yearParam}`;
   const data = await getJson<{ results: SearchItem[] }>(url, { headers: headers() });
   return data.results
-    .filter((r) => !isAnime(r.original_language, (r.genre_ids ?? []).includes(ANIMATION)))
+    .filter((r) => opts.includeAnime || !isAnime(r.original_language, (r.genre_ids ?? []).includes(ANIMATION)))
     .slice(0, opts.limit ?? 8)
     .map((r) => toResult(r, type));
 }

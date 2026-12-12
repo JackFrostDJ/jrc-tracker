@@ -1,12 +1,29 @@
 import 'server-only';
 import { aniListDetails, searchAniList } from './providers/anilist';
-import { jikanDetails, searchJikan } from './providers/jikan';
+import { jikanCast, jikanDetails, searchJikan } from './providers/jikan';
+import { malDetails, malEnabled, searchMal } from './providers/mal';
 import { latestChapter } from './providers/mangaupdates';
 import { mdlRating } from './providers/mdl';
 import { imdbIdFrom, imdbRating, omdbBrief, omdbDetails, searchOmdb } from './providers/omdb';
 import { findByImdbId, searchTmdb, tmdbDetails } from './providers/tmdb';
 import { hintTargets, scoreCandidate, type Wanted } from './match';
 import type { Fetched, SearchResult, Source, Tab } from './types';
+
+/** Anime search: the official MyAnimeList API when a Client ID is set, else Jikan. */
+const searchAnime = (q: string) => (malEnabled() ? searchMal(q) : searchJikan(q));
+
+async function animeDetails(id: string): Promise<Fetched> {
+  if (!malEnabled()) return jikanDetails(id);
+  const f = await malDetails(id);
+  f.meta.cast = await withTimeout(jikanCast(id), 8000, []); // cast only exists on Jikan
+  return f;
+}
+
+/** TMDB's copy of a Japanese anime (series or film). */
+const isTmdbAnime = (r: SearchResult) => r.source.startsWith('tmdb') && (r.kind === 'Anime' || (r.kind === 'Animated' && r.language === 'Japanese'));
+
+/** Uses MyAnimeList for anime when it answered; otherwise keeps TMDB's anime so they don't vanish. */
+const preferMal = (results: SearchResult[]) => (results.some((r) => r.source === 'mal') ? results.filter((r) => !isTmdbAnime(r)) : results);
 
 /** Searches every site that feeds the ticked tabs, in parallel. A site that fails is skipped, not fatal. */
 export async function searchAll(q: string, tabs: Tab[]): Promise<{ results: SearchResult[]; errors: string[] }> {
@@ -21,18 +38,20 @@ export async function searchAll(q: string, tabs: Tab[]): Promise<{ results: Sear
   const title = yearMatch ? q.slice(0, yearMatch.index).trim() || q : q;
   const want = new Set(tabs);
   const jobs: { name: string; run: Promise<SearchResult[]> }[] = [];
-  if (want.has('movies')) jobs.push({ name: 'TMDB movies', run: searchTmdb(title, 'movie', { year, limit: 10 }) });
-  if (want.has('shows')) jobs.push({ name: 'TMDB shows', run: searchTmdb(title, 'tv', { year, limit: 10 }) });
-  if (want.has('movies') || want.has('shows')) jobs.push({ name: 'MyAnimeList', run: searchJikan(title) });
+  if (want.has('movies')) jobs.push({ name: 'TMDB movies', run: searchTmdb(title, 'movie', { year, limit: 10, includeAnime: true }) });
+  if (want.has('shows')) jobs.push({ name: 'TMDB shows', run: searchTmdb(title, 'tv', { year, limit: 10, includeAnime: true }) });
+  if (want.has('movies') || want.has('shows')) jobs.push({ name: 'MyAnimeList', run: withTimeout(searchAnime(title), 12_000, null).then((r) => r ?? Promise.reject(new Error('timeout'))) });
   if (want.has('webtoons')) jobs.push({ name: 'AniList', run: searchAniList(title) });
 
   const settled = await Promise.allSettled(jobs.map((j) => j.run));
-  const results: SearchResult[] = [];
+  let results: SearchResult[] = [];
   const errors: string[] = [];
   settled.forEach((s, i) => {
     if (s.status === 'fulfilled') results.push(...s.value.filter((r) => want.has(r.tab)));
+    else if (jobs[i].name === 'MyAnimeList') errors.push('MyAnimeList didn’t answer — anime are shown from TMDB instead');
     else errors.push(`${jobs[i].name} search failed`);
   });
+  results = preferMal(results);
 
   // Nothing close on the usual sites? Try IMDb (via OMDb) for films and shows only IMDb lists.
   const close = results.some((r) => scoreCandidate(r, { title, year }, 0).titleScore >= 3);
@@ -80,7 +99,7 @@ export async function fetchDetails(source: Source, id: string): Promise<Fetched>
       return { tab: source === 'tmdb-movie' ? 'movies' : 'shows', kind: d.kind, meta };
     }
     case 'mal':
-      return jikanDetails(id);
+      return animeDetails(id);
     case 'imdb':
       return omdbDetails(id);
     case 'anilist': {
@@ -133,7 +152,10 @@ export async function searchForImport(want: Wanted): Promise<{ results: SearchRe
       return r;
     });
   const tmdbOnce = (year?: string) =>
-    Promise.all([guard(searchTmdb(want.title, 'tv', { year, limit: 20 })), guard(searchTmdb(want.title, 'movie', { year, limit: 20 }))]).then((x) => x.flat());
+    Promise.all([
+      guard(searchTmdb(want.title, 'tv', { year, limit: 20, includeAnime: true })),
+      guard(searchTmdb(want.title, 'movie', { year, limit: 20, includeAnime: true })),
+    ]).then((x) => x.flat());
   // With a year, ask TMDB for that year first (common titles have dozens of namesakes), then without it.
   const tmdb = async () => {
     const first = await tmdbOnce(want.year);
@@ -142,25 +164,33 @@ export async function searchForImport(want: Wanted): Promise<{ results: SearchRe
   };
   const isExact = (r: SearchResult) => scoreCandidate(r, want, 0).titleScore === 6;
   const anilist = () => guard(searchAniList(want.title));
-  const jikan = () => guard(searchJikan(want.title));
+  const jikan = () => guard(searchAnime(want.title));
 
   let results: SearchResult[];
   let asked: number;
   if (targets) {
-    const jobs = [targets.tmdb ? tmdb() : null, targets.anilist ? anilist() : null, targets.jikan ? jikan() : null].filter(Boolean) as Promise<
+    // An (anime) hint also asks TMDB, as a backup for when MyAnimeList doesn't answer.
+    const useTmdb = targets.tmdb || targets.jikan;
+    const jobs = [useTmdb ? tmdb() : null, targets.anilist ? anilist() : null, targets.jikan ? jikan() : null].filter(Boolean) as Promise<
       SearchResult[]
     >[];
-    asked = (targets.tmdb ? 2 : 0) + (targets.anilist ? 1 : 0) + (targets.jikan ? 1 : 0);
+    asked = (useTmdb ? 2 : 0) + (targets.anilist ? 1 : 0) + (targets.jikan ? 1 : 0);
     results = (await Promise.all(jobs)).flat();
+    if (targets.jikan && !targets.tmdb) results = results.filter((r) => r.source === 'mal' || isTmdbAnime(r));
   } else {
     results = await tmdb();
     asked = 2;
-    const exact = results.some((r) => scoreCandidate(r, want, 0).titleScore === 6);
-    if (!exact) {
+    const exact = results.filter(isExact);
+    if (!exact.length) {
       results = results.concat(...(await Promise.all([anilist(), jikan()])));
       asked += 2;
+    } else if (exact.some(isTmdbAnime)) {
+      // It's an anime on TMDB: get the MyAnimeList version too (preferred when it answers).
+      results = results.concat(await jikan());
+      asked += 1;
     }
   }
+  results = preferMal(results);
 
   // Last resort: IMDb (via OMDb) for titles none of the other sites list.
   if (!results.some((r) => scoreCandidate(r, want, 0).titleScore >= 3)) {

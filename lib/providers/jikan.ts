@@ -76,9 +76,9 @@ interface CharacterRow {
   voice_actors: { language: string; person: { name: string; images: { jpg: { image_url: string | null } } } }[];
 }
 
-export async function jikanDetails(id: string): Promise<Fetched> {
-  const { data: a } = await get<{ data: Anime }>(`/anime/${encodeURIComponent(id)}/full`);
-  let cast: Meta['cast'] = [];
+/** Main Japanese voice cast (up to 4). Empty when Jikan doesn't answer. */
+export async function jikanCast(id: string): Promise<Meta['cast']> {
+  const cast: Meta['cast'] = [];
   try {
     const { data: chars } = await get<{ data: CharacterRow[] }>(`/anime/${encodeURIComponent(id)}/characters`);
     const ordered = [...chars.filter((c) => c.role === 'Main'), ...chars.filter((c) => c.role !== 'Main')];
@@ -92,8 +92,14 @@ export async function jikanDetails(id: string): Promise<Fetched> {
       if (cast.length >= 4) break;
     }
   } catch {
-    cast = [];
+    return [];
   }
+  return cast;
+}
+
+export async function jikanDetails(id: string): Promise<Fetched> {
+  const { data: a } = await get<{ data: Anime }>(`/anime/${encodeURIComponent(id)}/full`);
+  const cast = await jikanCast(id);
   const movie = isMovie(a.type);
   const title = display(a);
   return {

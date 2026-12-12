@@ -54,6 +54,16 @@ All ratings are converted to x / 5. Kind is worked out automatically (country of
 
 7. **Redeploy** (Deployments → ⋯ → Redeploy) so the variables take effect. Open the site, click **Log in**, then **+ Add title**.
 
+### MyAnimeList (recommended)
+
+Anime details and MAL scores come from MyAnimeList. Without a key, the site uses Jikan (a free unofficial API) — but Jikan often refuses requests from Vercel's servers, and then anime fall back to TMDB data. For reliable MAL data:
+
+1. Log in at myanimelist.net and open **https://myanimelist.net/apiconfig** → **Create ID**.
+2. App type **web**; any name/description; App Redirect URL and Homepage URL can both be your site URL (`https://jrc-tracker.vercel.app`).
+3. Copy the **Client ID** (not the secret) into Vercel as `MAL_CLIENT_ID`, then redeploy.
+
+Cast (voice actors) still comes from Jikan when it answers, since the official API has no cast.
+
 ### MyDramaList ratings (optional)
 
 MDL gives out no new API keys, so MDL ratings come from [Kuryana](https://github.com/tbdsux/kuryana), an open-source MDL scraper. Deploy your own copy with the **Deploy with Vercel** button in its README, then set `KURYANA_URL` to that deployment's URL (no trailing slash). If it's not set, or a lookup fails, Asian titles use the TMDB rating instead, so nothing breaks.
