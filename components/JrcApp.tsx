@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Kind, Progress, Tab, Title } from '@/lib/types';
 import { KINDS, STATUSES, TABS } from '@/lib/types';
 import AddModal from './AddModal';
@@ -122,35 +122,47 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
     await reload();
   }
 
+  const stopSync = useRef(false);
+
+  /** Calls the server until every title has been refreshed in the last 45 minutes (or you press Stop). */
   async function syncAll() {
-    const since = new Date().toISOString();
+    stopSync.current = false;
     let done = 0;
     let updated = 0;
     let failed = 0;
-    setSync({ running: true, text: `Checking ${titles.length} titles for updates…` });
-    for (let round = 0; round < 30; round++) {
-      const res = await fetch('/api/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ since }),
-      }).catch(() => null);
+    let stalls = 0;
+    let stopped: string | null = null;
+    setSync({ running: true, text: 'Checking titles for updates…' });
+    while (true) {
+      if (stopSync.current) {
+        stopped = 'Stopped. Press Sync all to carry on — titles synced in the last 45 minutes are skipped.';
+        break;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 180_000);
+      const res = await fetch('/api/sync', { method: 'POST', signal: ctrl.signal }).catch(() => null);
+      clearTimeout(timer);
       if (!res?.ok) {
-        setSync({ running: false, text: 'Sync stopped — try again in a minute.' });
-        return;
+        stopped = 'Sync paused — the server didn’t answer. Press Sync all to carry on where it stopped.';
+        break;
       }
       const r = (await res.json()) as { synced: number; updated: number; failed: number; remaining: number };
       done += r.synced;
       updated += r.updated;
       failed += r.failed;
       if (r.remaining === 0) break;
-      setSync({ running: true, text: `Synced ${done} · ${r.remaining} to go…` });
+      // A call that refreshed nothing twice in a row means something is stuck; don't loop forever.
+      stalls = r.synced + r.failed === 0 ? stalls + 1 : 0;
+      if (stalls >= 2) {
+        stopped = `Sync paused with ${r.remaining} left. Try again in a few minutes.`;
+        break;
+      }
+      setSync({ running: true, text: `Synced ${done + failed} · ${r.remaining} to go…` });
     }
     await reload();
     setLastSynced(new Date().toISOString());
-    setSync({
-      running: false,
-      text: `All up to date · ${updated ? `${updated} updated` : 'nothing new'}${failed ? ` · ${failed} couldn’t be reached` : ''}`,
-    });
+    const summary = `${updated ? `${updated} updated` : 'nothing new'}${failed ? ` · ${failed} couldn’t be reached (retried next sync)` : ''}`;
+    setSync({ running: false, text: stopped ? `${stopped} So far: ${summary}.` : `All up to date · ${summary}` });
   }
 
   async function deleteSelected() {
@@ -251,10 +263,20 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
             <span className="muted" style={{ marginRight: 4 }} aria-live="polite">
               {sync.text || `Auto-syncs daily · last synced ${ago(lastSynced)}`}
             </span>
-            <button type="button" className="btn" onClick={syncAll} disabled={sync.running || !titles.length}>
-              <SyncIcon />
-              Sync all
-            </button>
+            {sync.running ? (
+              <button type="button" className="btn" onClick={() => {
+                  stopSync.current = true;
+                  setSync((x) => ({ ...x, text: 'Stopping after this batch…' }));
+                }}
+              >
+                Stop
+              </button>
+            ) : (
+              <button type="button" className="btn" onClick={syncAll} disabled={!titles.length}>
+                <SyncIcon />
+                Sync all
+              </button>
+            )}
             <button
               type="button"
               className="btn"

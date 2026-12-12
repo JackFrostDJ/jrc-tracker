@@ -73,7 +73,7 @@ MDL gives out no new API keys, so MDL ratings come from [Kuryana](https://github
 - **NEW banner:** shows for 24 hours after you add a title.
 - **UPDATED banner:** shows for 24 hours after a sync finds a change in status or episode / season / chapter counts.
 - **Auto-sync:** Vercel Cron calls `/api/cron/sync` once a day at about 4 am Melbourne time (17:00 UTC; Hobby plans allow one run a day). Each run spends up to ~4.5 minutes refreshing the titles that were synced longest ago, so a very large list is covered over a few days.
-- **Sync all:** the owner button checks every title right away, in batches, and shows its progress.
+- **Sync all:** the owner button refreshes every title right away (4 at a time, each capped at 25 s) and shows its progress; **Stop** pauses it. Titles synced in the last 45 minutes are skipped, so pressing it again carries on where it stopped.
 - **Not started:** your rating is replaced by "Not seen yet / Not watched yet / Not read yet". Friends see that, but they never see where you stopped.
 - **Theme:** the dark/light choice is saved in the browser.
 
