@@ -97,3 +97,27 @@ export async function malDetails(id: string): Promise<Fetched> {
   };
   return { tab: movie ? 'movies' : 'shows', kind: movie ? 'Animated' : 'Anime', meta };
 }
+
+/** One step of a sequel chain: this entry as a search result, whether it's a TV/web season, and its sequels. */
+export async function malChainNode(id: string): Promise<{ result: SearchResult; isSeason: boolean; sequels: string[] }> {
+  const a = await getJson<MalAnime & { related_anime?: { node: { id: number }; relation_type: string }[] }>(
+    `${BASE}/anime/${encodeURIComponent(id)}?fields=${FIELDS},related_anime`,
+    { headers: headers() },
+  );
+  return {
+    result: {
+      source: 'mal',
+      sourceId: String(a.id),
+      tab: isMovie(a) ? 'movies' : 'shows',
+      kind: isMovie(a) ? 'Animated' : 'Anime',
+      title: display(a),
+      year: years(a),
+      poster: a.main_picture?.medium ?? null,
+      via: 'MyAnimeList',
+      region: 'Japan',
+      language: 'Japanese',
+    },
+    isSeason: a.media_type === 'tv' || a.media_type === 'ona',
+    sequels: (a.related_anime ?? []).filter((r) => r.relation_type === 'sequel').map((r) => String(r.node.id)),
+  };
+}

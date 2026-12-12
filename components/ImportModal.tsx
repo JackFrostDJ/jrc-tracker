@@ -20,9 +20,14 @@ interface Row {
   choice: number; // index into candidates, or -1 = don't add
   d: Draft; // status, where I'm up to, rating
   editing: boolean;
+  /** For a row expanded from "Title S1 - S3" on MyAnimeList: "Season 2 of 3" etc. */
+  seasonLabel?: string;
+  /** Lookup for this row is done and it shouldn't be expanded again. */
+  expanded?: boolean;
 }
 
-type Resolved = { candidates: SearchResult[]; best: number | null; error?: string };
+type Resolved = { candidates: SearchResult[]; best: number | null; seasons?: SearchResult[]; error?: string };
+type Lookup = { id: number; title: string; year?: string; hint?: string; seasonFrom?: number; seasonTo?: number };
 
 let nextId = 1;
 const newRow = (line: ParsedLine): Row => ({
@@ -52,7 +57,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
   const update = (id: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 
   /** Looks up rows 5 per server call, two calls at a time, so long lists stay quick. */
-  async function resolve(list: { id: number; title: string; year?: string; hint?: string }[]) {
+  async function resolve(list: Lookup[]) {
     const ids = new Set(list.map((b) => b.id));
     setRows((rs) => rs.map((r) => (ids.has(r.id) ? { ...r, state: 'searching' } : r)));
     const batches: (typeof list)[] = [];
@@ -63,26 +68,46 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
     await Promise.all([worker(), worker()]);
   }
 
-  async function lookup(batch: { id: number; title: string; year?: string; hint?: string }[]) {
+  async function lookup(batch: Lookup[]) {
       const res = await fetch('/api/import/resolve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: batch.map(({ title, year, hint }) => ({ title, year, hint })) }),
+        body: JSON.stringify({ items: batch.map(({ title, year, hint, seasonFrom, seasonTo }) => ({ title, year, hint, seasonFrom, seasonTo })) }),
       }).catch(() => null);
       const data = res?.ok ? ((await res.json()) as { results: Resolved[] }) : null;
       setRows((rs) =>
-        rs.map((r) => {
+        rs.flatMap((r): Row[] => {
           const j = batch.findIndex((b) => b.id === r.id);
-          if (j < 0) return r;
+          if (j < 0) return [r];
           const got = data?.results[j];
-          if (!got || got.error) return { ...r, state: 'error', candidates: got?.candidates ?? [], choice: -1 };
-          return { ...r, state: 'ready', candidates: got.candidates, choice: got.best ?? -1, editing: false };
+          if (!got || got.error) return [{ ...r, state: 'error', candidates: got?.candidates ?? [], choice: -1 }];
+          const from = r.line.seasonFrom ?? 1;
+          const to = r.line.seasonTo;
+          // "Title S1 - S3" matched on MyAnimeList: one row per season entry, all Finished.
+          if (got.seasons?.length && to && !r.expanded) {
+            const wanted = to - from + 1;
+            return got.seasons.map((s, k) => ({
+              ...r,
+              id: k === 0 ? r.id : nextId++,
+              state: 'ready' as const,
+              candidates: [s],
+              choice: 0,
+              editing: false,
+              expanded: true,
+              d: { ...r.d },
+              seasonLabel:
+                `Season ${from + k} of ${to}` +
+                (k === got.seasons!.length - 1 && got.seasons!.length < wanted ? ` — only ${got.seasons!.length} of ${wanted} found on MyAnimeList` : ''),
+            }));
+          }
+          return [{ ...r, state: 'ready', candidates: got.candidates, choice: got.best ?? -1, editing: false }];
         }),
       );
   }
 
   const failedRows = rows.filter((r) => r.state === 'error');
-  const retryFailed = () => resolve(failedRows.map((r) => ({ id: r.id, title: r.query.trim() || r.line.title, year: r.line.year, hint: hintFor(r.line) })));
+  const retryFailed = () =>
+    resolve(failedRows.map((r) => ({ id: r.id, title: r.query.trim() || r.line.title, year: r.line.year, hint: hintFor(r.line), seasonFrom: r.line.seasonFrom, seasonTo: r.line.seasonTo })));
 
   function addLines(source: string) {
     const lines = parseList(source);
@@ -94,7 +119,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
     const created = lines.map(newRow);
     setRows((rs) => [...rs, ...created]);
     setStage('review');
-    resolve(created.map((r) => ({ id: r.id, title: r.line.title, year: r.line.year, hint: hintFor(r.line) })));
+    resolve(created.map((r) => ({ id: r.id, title: r.line.title, year: r.line.year, hint: hintFor(r.line), seasonFrom: r.line.seasonFrom, seasonTo: r.line.seasonTo })));
     return true;
   }
 
@@ -109,7 +134,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
 
   function researchRow(r: Row) {
     if (!r.query.trim()) return;
-    resolve([{ id: r.id, title: r.query.trim(), year: r.line.year, hint: hintFor(r.line) }]);
+    resolve([{ id: r.id, title: r.query.trim(), year: r.line.year, hint: hintFor(r.line), seasonFrom: r.expanded ? undefined : r.line.seasonFrom, seasonTo: r.expanded ? undefined : r.line.seasonTo }]);
   }
 
   // What will actually be added: a chosen match that isn't already on JRC, first occurrence only.
@@ -133,7 +158,13 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
     for (let i = 0; i < ready.length; i += 5) chunks.push(ready.slice(i, i + 5));
     setBusy(`Adding 0 of ${ready.length}…`);
     const send = async (chunk: typeof ready) => {
-      const items = chunk.map(({ r, c }) => ({ source: c!.source, sourceId: c!.sourceId, ...draftPayload(r.d) }));
+      const items = chunk.map(({ r, c }) => ({
+        source: c!.source,
+        sourceId: c!.sourceId,
+        ...draftPayload(r.d),
+        // One entry for several seasons (TMDB/IMDb): "watched to S3" → Watching S4 · E1 if there's a season 4.
+        seasonsWatched: !r.expanded && r.d.st === 'done' ? r.line.seasonTo : undefined,
+      }));
       const res = await fetch('/api/titles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -176,7 +207,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
           <>
             <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
               One title per line. <b>[v]</b> = finished, <b>[ ]</b> = not started, <b>⭐</b> before a finished title = 5 stars. Add a year or a hint in
-              brackets at the end to pick the right one, e.g. <b>(1999)</b>, <b>(USA)</b>, <b>(Korean)</b>, <b>(anime)</b> or <b>(manga)</b>. If the whole list is one kind, pick it below. You can check and change
+              brackets at the end to pick the right one, e.g. <b>(1999)</b>, <b>(USA)</b>, <b>(Korean)</b>, <b>(anime)</b> or <b>(manga)</b>. Add <b>S3</b> or <b>S1 - S3</b> after a title for the seasons you&apos;ve watched. If the whole list is one kind, pick it below. You can check and change
               everything before it&apos;s added. Can&apos;t find something? Paste its IMDb link on the line instead of the title.
             </p>
             <div
@@ -243,6 +274,13 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
                         You wrote: <b style={{ color: 'var(--fg)' }}>{r.line.title}</b>
                         {r.line.year && <span className="hint">{r.line.year}</span>}
                         {r.line.hint && <span className="hint">{r.line.hint}</span>}
+                        {r.seasonLabel ? (
+                          <span className="hint">{r.seasonLabel}</span>
+                        ) : r.line.seasonTo ? (
+                          <span className="hint" title="If this show has more seasons than you've watched, it's added as Watching at the next season's first episode">
+                            watched to S{r.line.seasonTo}
+                          </span>
+                        ) : null}
                       </span>
                       {r.state === 'searching' ? (
                         <span className="muted">Searching…</span>

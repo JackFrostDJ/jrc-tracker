@@ -129,3 +129,28 @@ export async function jikanDetails(id: string): Promise<Fetched> {
     },
   };
 }
+
+/** One step of a sequel chain via Jikan (same shape as malChainNode). */
+export async function jikanChainNode(id: string): Promise<{ result: SearchResult; isSeason: boolean; sequels: string[] }> {
+  const { data: a } = await get<{ data: Anime & { relations?: { relation: string; entry: { mal_id: number; type: string }[] }[] } }>(
+    `/anime/${encodeURIComponent(id)}/full`,
+  );
+  return {
+    result: {
+      source: 'mal',
+      sourceId: String(a.mal_id),
+      tab: isMovie(a.type) ? 'movies' : 'shows',
+      kind: isMovie(a.type) ? 'Animated' : 'Anime',
+      title: display(a),
+      year: years(a),
+      poster: a.images.jpg.image_url,
+      via: 'MyAnimeList',
+      region: 'Japan',
+      language: 'Japanese',
+    },
+    isSeason: a.type === 'TV' || a.type === 'ONA',
+    sequels: (a.relations ?? [])
+      .filter((r) => r.relation === 'Sequel')
+      .flatMap((r) => r.entry.filter((e) => e.type === 'anime').map((e) => String(e.mal_id))),
+  };
+}

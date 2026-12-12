@@ -1,7 +1,7 @@
 import 'server-only';
 import { aniListDetails, searchAniList } from './providers/anilist';
-import { jikanCast, jikanDetails, searchJikan } from './providers/jikan';
-import { malDetails, malEnabled, searchMal } from './providers/mal';
+import { jikanCast, jikanChainNode, jikanDetails, searchJikan } from './providers/jikan';
+import { malChainNode, malDetails, malEnabled, searchMal } from './providers/mal';
 import { latestChapter } from './providers/mangaupdates';
 import { mdlRating } from './providers/mdl';
 import { imdbIdFrom, imdbRating, omdbBrief, omdbDetails, searchOmdb } from './providers/omdb';
@@ -200,4 +200,25 @@ export async function searchForImport(want: Wanted): Promise<{ results: SearchRe
     results = results.concat(mapped.filter((r) => !seen.has(`${r.source}:${r.sourceId}`)));
   }
   return { results, failed: !results.length && failedSites >= asked };
+}
+
+/**
+ * MyAnimeList lists each anime season as its own entry, linked by "sequel".
+ * Starting from season 1, follows the chain and returns up to `count` TV/web seasons
+ * (films, OVAs and specials in between are skipped but still followed).
+ */
+export async function animeSeasonChain(rootId: string, count: number): Promise<SearchResult[]> {
+  const node = malEnabled() ? malChainNode : jikanChainNode;
+  const out: SearchResult[] = [];
+  const seen = new Set<string>();
+  let id: string | undefined = rootId;
+  for (let step = 0; id && out.length < count && step < 15; step++) {
+    if (seen.has(id)) break;
+    seen.add(id);
+    const n: Awaited<ReturnType<typeof node>> | null = await withTimeout(node(id), 10_000, null);
+    if (!n) break;
+    if (n.isSeason || step === 0) out.push(n.result);
+    id = n.sequels[0];
+  }
+  return out;
 }
