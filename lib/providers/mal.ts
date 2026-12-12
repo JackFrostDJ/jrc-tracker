@@ -1,4 +1,5 @@
 import { getJson, round1, shortDescription, uniq } from '../http';
+import { isLgbtText } from '../lgbt';
 import type { Fetched, Meta, SearchResult, Status } from '../types';
 
 /**
@@ -92,6 +93,7 @@ export async function malDetails(id: string): Promise<Fetched> {
     volumes: null,
     description: shortDescription(a.synopsis ?? ''),
     link: `https://myanimelist.net/anime/${a.id}`,
+    lgbt: isLgbtText(...(a.genres ?? []).map((g) => g.name)),
   };
   return { tab: movie ? 'movies' : 'shows', kind: movie ? 'Animated' : 'Anime', meta };
 }

@@ -14,6 +14,16 @@ function sql() {
   return client;
 }
 
+/** Adds columns introduced after the first release, once per server start. Safe to repeat. */
+let ready: Promise<unknown> | null = null;
+function ensureSchema() {
+  ready ??= sql()`alter table titles add column if not exists flags jsonb not null default '{}'::jsonb`.catch((err) => {
+    ready = null; // try again next time
+    throw err;
+  });
+  return ready;
+}
+
 type Row = {
   id: number;
   source: Source;
@@ -27,6 +37,7 @@ type Row = {
   added_at: string | Date;
   updated_at: string | Date | null;
   synced_at: string | Date;
+  flags: { lgbt?: boolean } | null;
 };
 
 const iso = (d: string | Date | null) => (d == null ? null : new Date(d).toISOString());
@@ -43,6 +54,8 @@ function toTitle(r: Row): Title {
     progress: r.progress ?? { st: 'none' },
     addedAt: iso(r.added_at)!,
     updatedAt: iso(r.updated_at),
+    lgbt: r.flags?.lgbt ?? r.meta.lgbt ?? false,
+    lgbtOverride: typeof r.flags?.lgbt === 'boolean' ? r.flags.lgbt : null,
   };
 }
 
@@ -53,6 +66,7 @@ export function fingerprint(f: Fetched): string {
 }
 
 export async function listTitles(): Promise<Title[]> {
+  await ensureSchema();
   const rows = (await sql()`select * from titles order by added_at desc`) as Row[];
   return rows.map(toTitle);
 }
@@ -70,7 +84,12 @@ export async function insertTitle(source: Source, sourceId: string, f: Fetched, 
     on conflict (source, source_id) do nothing`;
 }
 
-export async function updateOwnerFields(id: number, fields: { myRating?: number | null; progress?: Progress }) {
+export async function updateOwnerFields(id: number, fields: { myRating?: number | null; progress?: Progress; lgbt?: boolean | null }) {
+  if (fields.lgbt !== undefined) {
+    await ensureSchema();
+    if (fields.lgbt === null) await sql()`update titles set flags = flags - 'lgbt' where id = ${id}`;
+    else await sql()`update titles set flags = flags || ${JSON.stringify({ lgbt: fields.lgbt })}::jsonb where id = ${id}`;
+  }
   if (fields.myRating !== undefined) {
     await sql()`update titles set my_rating = ${fields.myRating} where id = ${id}`;
   }

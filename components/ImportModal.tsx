@@ -2,8 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { type ParsedLine, parseList } from '@/lib/importList';
-import type { ProgressState, SearchResult, Tab } from '@/lib/types';
-import { RATINGS } from '@/lib/types';
+import type { SearchResult, Tab } from '@/lib/types';
+import ProgressFields, { type Draft, draftPayload, newDraft } from './ProgressFields';
 import { initials } from './bits';
 
 const TAB_NAMES: Record<Tab, string> = { movies: 'Movies', shows: 'Shows', webtoons: 'Webtoons' };
@@ -18,8 +18,7 @@ interface Row {
   state: 'searching' | 'ready' | 'error';
   candidates: SearchResult[];
   choice: number; // index into candidates, or -1 = don't add
-  st: ProgressState;
-  rating: string; // '' = no rating
+  d: Draft; // status, where I'm up to, rating
   editing: boolean;
 }
 
@@ -33,8 +32,7 @@ const newRow = (line: ParsedLine): Row => ({
   state: 'searching',
   candidates: [],
   choice: -1,
-  st: line.done ? 'done' : 'none',
-  rating: line.rating ? String(line.rating) : '',
+  d: newDraft(line.done ? 'done' : 'none', line.rating ? String(line.rating) : ''),
   editing: false,
 });
 
@@ -135,12 +133,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
     for (let i = 0; i < ready.length; i += 5) chunks.push(ready.slice(i, i + 5));
     setBusy(`Adding 0 of ${ready.length}…`);
     const send = async (chunk: typeof ready) => {
-      const items = chunk.map(({ r, c }) => ({
-        source: c!.source,
-        sourceId: c!.sourceId,
-        status: r.st,
-        rating: r.st !== 'none' && r.rating ? Number(r.rating) : null,
-      }));
+      const items = chunk.map(({ r, c }) => ({ source: c!.source, sourceId: c!.sourceId, ...draftPayload(r.d) }));
       const res = await fetch('/api/titles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -279,29 +272,7 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
                     ×
                   </button>
                   <div className="imp-controls">
-                    <label>
-                      Status
-                      <select
-                        aria-label={`Status for ${r.line.title}`}
-                        value={r.st}
-                        onChange={(e) => update(r.id, { st: e.target.value as ProgressState, rating: e.target.value === 'none' ? '' : r.rating })}
-                      >
-                        <option value="none">Not started</option>
-                        <option value="prog">In progress</option>
-                        <option value="done">Finished</option>
-                      </select>
-                    </label>
-                    <label>
-                      My rating
-                      <select aria-label={`Rating for ${r.line.title}`} value={r.rating} disabled={r.st === 'none'} onChange={(e) => update(r.id, { rating: e.target.value })}>
-                        <option value="">{r.st === 'none' ? 'Not seen yet' : 'No rating'}</option>
-                        {RATINGS.map((x) => (
-                          <option key={x} value={x}>
-                            {x}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <ProgressFields tab={c?.tab ?? 'shows'} title={r.line.title} draft={r.d} onChange={(d) => update(r.id, { d })} />
                     {r.editing || (r.state !== 'searching' && !r.candidates.length) ? (
                       <form
                         className="row"

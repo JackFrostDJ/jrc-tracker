@@ -12,8 +12,12 @@ create table if not exists titles (
   added_at     timestamptz not null default now(), -- drives the NEW banner (24 h)
   updated_at   timestamptz,                         -- drives the UPDATED banner (24 h)
   synced_at    timestamptz not null default now(),
+  flags        jsonb       not null default '{}', -- Joel's overrides, e.g. {"lgbt": true}
   unique (source, source_id)
 );
+
+-- Added after the first release (the app also adds it by itself if missing).
+alter table titles add column if not exists flags jsonb not null default '{}'::jsonb;
 
 create index if not exists titles_tab_idx on titles (tab);
 create index if not exists titles_synced_idx on titles (synced_at);

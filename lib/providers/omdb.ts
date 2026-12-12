@@ -1,5 +1,6 @@
 import { getJson, round1, shortDescription, uniq } from '../http';
 import { isAsian } from '../lang';
+import { isLgbtText } from '../lgbt';
 import type { Fetched, Kind, SearchResult, Status } from '../types';
 
 /**
@@ -149,6 +150,7 @@ export async function omdbDetails(imdbId: string): Promise<Fetched> {
       volumes: null,
       description: shortDescription(NA(d.Plot)),
       link: `https://www.imdb.com/title/${imdbId}/`,
+      lgbt: isLgbtText(NA(d.Genre), NA(d.Plot)),
     },
   };
 }

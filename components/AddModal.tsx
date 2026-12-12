@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import type { SearchResult, Tab } from '@/lib/types';
-import { RATINGS } from '@/lib/types';
 import { SearchIcon, initials } from './bits';
+import ProgressFields, { type Draft, draftPayload, newDraft } from './ProgressFields';
 
 const TAB_NAMES: Record<Tab, string> = { movies: 'Movies', shows: 'Shows', webtoons: 'Webtoons' };
 const key = (r: SearchResult) => `${r.source}:${r.sourceId}`;
@@ -12,7 +12,7 @@ const sub = (r: SearchResult) => [r.year, r.kind, `goes to ${TAB_NAMES[r.tab]}`,
 /** A title you've ticked. Kept across searches until you add or remove it. */
 interface Pick {
   r: SearchResult;
-  rating: string; // 'unseen' or '0.5'…'5'
+  d: Draft;
 }
 
 function Thumb({ r }: { r: SearchResult }) {
@@ -26,22 +26,6 @@ function Thumb({ r }: { r: SearchResult }) {
   );
 }
 
-function RatingSelect({ title, value, onChange, disabled }: { title: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
-  return (
-    <label className="row muted" style={{ gap: 6 }}>
-      My rating
-      <select aria-label={`My rating for ${title}`} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-        <option value="unseen">Not seen yet</option>
-        {RATINGS.map((x) => (
-          <option key={x} value={x}>
-            {x}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
 export default function AddModal({ onClose, onAdded }: { onClose: () => void; onAdded: (lastTab: Tab, count: number) => void }) {
   const [q, setQ] = useState('');
   const [cats, setCats] = useState<Record<Tab, boolean>>({ movies: true, shows: true, webtoons: true });
@@ -50,6 +34,7 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [message, setMessage] = useState('');
+  const [note, setNote] = useState(''); // a site was slow or down; not an error
 
   const picked = Object.values(picks);
 
@@ -62,6 +47,7 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
     }
     setSearching(true);
     setMessage('');
+    setNote('');
     const res = await fetch(`/api/search?q=${encodeURIComponent(q.trim())}&tabs=${tabs.join(',')}`).catch(() => null);
     const data = res?.ok ? ((await res.json()) as { results: SearchResult[]; errors: string[] }) : null;
     setSearching(false);
@@ -71,7 +57,7 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
       return;
     }
     setResults(data.results);
-    setMessage(data.errors.length ? `${data.errors.join(', ')} — results from the other sites are shown.` : '');
+    setNote(data.errors.join(' · '));
   }
 
   function toggle(r: SearchResult) {
@@ -79,11 +65,11 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
     setPicks((p) => {
       const next = { ...p };
       if (next[k]) delete next[k];
-      else next[k] = { r, rating: '4' };
+      else next[k] = { r, d: newDraft('done', '4') };
       return next;
     });
   }
-  const setRating = (r: SearchResult, rating: string) => setPicks((p) => ({ ...p, [key(r)]: { r, rating } }));
+  const setDraft = (r: SearchResult, d: Draft) => setPicks((p) => ({ ...p, [key(r)]: { r, d } }));
   const remove = (k: string) =>
     setPicks((p) => {
       const next = { ...p };
@@ -98,12 +84,7 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
     let failed = 0;
     // Small batches so a long basket doesn't hit the server's time limit.
     for (let i = 0; i < picked.length; i += 8) {
-      const items = picked.slice(i, i + 8).map(({ r, rating }) => ({
-        source: r.source,
-        sourceId: r.sourceId,
-        rating: rating === 'unseen' ? null : Number(rating),
-        status: rating === 'unseen' ? 'none' : 'done',
-      }));
+      const items = picked.slice(i, i + 8).map(({ r, d }) => ({ source: r.source, sourceId: r.sourceId, ...draftPayload(d) }));
       const res = await fetch('/api/titles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -167,6 +148,7 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
 
         {searching && <p className="muted" style={{ margin: 0 }}>Searching…</p>}
         {message && <p className="error" style={{ margin: 0 }}>{message}</p>}
+        {note && <p className="muted" style={{ margin: 0 }}>{note}</p>}
 
         {results && !searching && results.length === 0 && !message && (
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
@@ -190,7 +172,6 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
                       {r.alreadyAdded ? ' · already on JRC' : ''}
                     </span>
                   </div>
-                  <RatingSelect title={r.title} value={pk?.rating ?? '4'} disabled={r.alreadyAdded} onChange={(v) => setRating(r, v)} />
                 </div>
               );
             })}
@@ -201,16 +182,16 @@ export default function AddModal({ onClose, onAdded }: { onClose: () => void; on
           <section aria-label="Selected titles" className="basket">
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <strong>Selected ({picked.length})</strong>
-              <span className="muted">Search again to add more — these stay selected.</span>
+              <span className="muted">Set each one&apos;s status, where you&apos;re up to and rating. Search again to add more.</span>
             </div>
-            {picked.map(({ r, rating }) => (
-              <div key={key(r)} className="result compact">
+            {picked.map(({ r, d }) => (
+              <div key={key(r)} className="result compact" style={{ flexWrap: 'wrap' }}>
                 <Thumb r={r} />
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div style={{ flex: 1, minWidth: 160, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <span style={{ fontWeight: 600 }}>{r.title}</span>
                   <span className="muted">{sub(r)}</span>
+                  <ProgressFields tab={r.tab} title={r.title} draft={d} onChange={(nd) => setDraft(r, nd)} />
                 </div>
-                <RatingSelect title={r.title} value={rating} onChange={(v) => setRating(r, v)} />
                 <button type="button" className="icon-btn small" aria-label={`Remove ${r.title}`} onClick={() => remove(key(r))}>
                   ×
                 </button>

@@ -1,4 +1,5 @@
 import { getJson, round1, shortDescription, uniq } from '../http';
+import { isLgbtText } from '../lgbt';
 import { isAsian, languageName, regionName } from '../lang';
 import type { Kind, Meta, SearchResult, Status } from '../types';
 
@@ -113,6 +114,7 @@ interface MovieDetails extends Common {
   production_countries: { iso_3166_1: string }[];
   credits: { cast: { name: string; profile_path: string | null }[] };
   alternative_titles: { titles: { iso_3166_1: string; title: string }[] };
+  keywords?: { keywords?: { name: string }[] };
 }
 interface TvDetails extends Common {
   name: string;
@@ -125,6 +127,7 @@ interface TvDetails extends Common {
   external_ids: { imdb_id: string | null };
   aggregate_credits: { cast: { name: string; profile_path: string | null }[] };
   alternative_titles: { results: { iso_3166_1: string; title: string }[] };
+  keywords?: { results?: { name: string }[] };
 }
 
 export interface TmdbFetched {
@@ -146,7 +149,7 @@ function altTitles(main: string, original: string, alts: { iso_3166_1: string; t
 const tmdbRating = (d: Common) => (d.vote_count >= 20 ? round1(d.vote_average / 2) : null);
 
 export async function tmdbDetails(type: TmdbType, id: string): Promise<TmdbFetched> {
-  const extra = type === 'movie' ? 'credits,alternative_titles' : 'aggregate_credits,alternative_titles,external_ids';
+  const extra = type === 'movie' ? 'credits,alternative_titles,keywords' : 'aggregate_credits,alternative_titles,external_ids,keywords';
   const url = `${BASE}/${type}/${encodeURIComponent(id)}?append_to_response=${extra}`;
 
   if (type === 'movie') {
@@ -178,6 +181,7 @@ export async function tmdbDetails(type: TmdbType, id: string): Promise<TmdbFetch
         volumes: null,
         description: shortDescription(d.overview ?? ''),
         link: `https://www.themoviedb.org/movie/${id}`,
+        lgbt: isLgbtText(...(d.keywords?.keywords ?? []).map((k) => k.name)),
       },
     };
   }
@@ -217,6 +221,7 @@ export async function tmdbDetails(type: TmdbType, id: string): Promise<TmdbFetch
       volumes: null,
       description: shortDescription(d.overview ?? ''),
       link: `https://www.themoviedb.org/tv/${id}`,
+      lgbt: isLgbtText(...(d.keywords?.results ?? []).map((k) => k.name)),
     },
   };
 }

@@ -16,9 +16,10 @@ interface Props {
   onToggle: () => void;
   onProgress: (p: Progress) => void;
   onRating: (r: number | null) => void;
+  onLgbt: (v: boolean) => void;
 }
 
-export default function TitleCard({ t, owner, selecting, checked, onToggle, onProgress, onRating }: Props) {
+export default function TitleCard({ t, owner, selecting, checked, onToggle, onProgress, onRating, onLgbt }: Props) {
   const m = t.meta;
   const isNew = within24h(t.addedAt);
   const isUpd = !isNew && within24h(t.updatedAt);
@@ -115,8 +116,9 @@ export default function TitleCard({ t, owner, selecting, checked, onToggle, onPr
         </div>
       </div>
 
-      {m.genres.length > 0 && (
+      {(m.genres.length > 0 || t.lgbt) && (
         <div className="chips">
+          {t.lgbt && <span className="tag lgbt">LGBT+</span>}
           {m.genres.map((g) => (
             <span key={g} className="tag">
               {g}
@@ -208,6 +210,10 @@ export default function TitleCard({ t, owner, selecting, checked, onToggle, onPr
               <input type="number" min={1} inputMode="numeric" aria-label={unit === 'ch' ? 'Chapter' : 'Episode'} value={num} onChange={(e) => saveNum(e.target.value)} />
             </label>
           )}
+          <label title={t.lgbtOverride == null ? 'Set automatically from the source site — tick or untick to override' : 'Set by you'}>
+            <input type="checkbox" checked={t.lgbt} onChange={(e) => onLgbt(e.target.checked)} style={{ width: 16, height: 16, accentColor: 'var(--ac)' }} />
+            LGBT+
+          </label>
           {!unseen && (
             <label className="end">
               My rating

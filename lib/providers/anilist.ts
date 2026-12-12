@@ -1,5 +1,6 @@
 import { getJson, round1, shortDescription, stripHtml, uniq } from '../http';
 import { webtoonOrigin } from '../lang';
+import { isLgbtTagged, isLgbtText } from '../lgbt';
 import type { Fetched, SearchResult, Status } from '../types';
 
 /** AniList GraphQL: free, no key. Used for manga, manhwa and manhua. */
@@ -72,12 +73,13 @@ export async function aniListDetails(id: string): Promise<Fetched> {
       meanScore: number | null;
       description: string | null;
       siteUrl: string;
+      tags: { name: string; rank: number | null }[] | null;
     };
   }>(
     `query ($id: Int) { Media(id: $id, type: MANGA) {
        id title { romaji english native } synonyms status chapters volumes countryOfOrigin
        startDate { year } endDate { year } coverImage { extraLarge large } genres averageScore meanScore
-       description(asHtml: false) siteUrl } }`,
+       description(asHtml: false) siteUrl tags { name rank } } }`,
     { id: Number(id) },
   );
   const origin = webtoonOrigin(m.countryOfOrigin);
@@ -111,6 +113,7 @@ export async function aniListDetails(id: string): Promise<Fetched> {
       volumes: m.volumes,
       description: shortDescription(stripHtml(m.description)),
       link: m.siteUrl,
+      lgbt: isLgbtTagged(m.tags ?? []) || isLgbtText(...m.genres),
     },
   };
 }

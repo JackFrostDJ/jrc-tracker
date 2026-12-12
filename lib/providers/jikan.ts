@@ -1,4 +1,5 @@
 import { getJson, round1, shortDescription, throttle, uniq } from '../http';
+import { isLgbtText } from '../lgbt';
 import type { Fetched, Meta, SearchResult, Status } from '../types';
 
 /** Jikan: unofficial MyAnimeList API. No key needed; limited to ~3 requests/second. */
@@ -124,6 +125,7 @@ export async function jikanDetails(id: string): Promise<Fetched> {
       volumes: null,
       description: shortDescription(a.synopsis ?? ''),
       link: a.url,
+      lgbt: isLgbtText(...[...a.genres, ...(a.themes ?? [])].map((g) => g.name)),
     },
   };
 }

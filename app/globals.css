@@ -183,3 +183,20 @@ a { color: var(--mine); }
 .more-pill { border: 0; color: var(--fg); }
 .info h3 { overflow-wrap: anywhere; }
 .person span { overflow-wrap: anywhere; }
+.prog-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--mu); }
+.prog-fields label { display: flex; align-items: center; gap: 6px; }
+.prog-fields select, .prog-fields input { height: 34px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf2); font-size: 12px; padding: 0 6px; }
+/* LGBT+ tag: a thin rainbow edge so it stands out from plain genre tags */
+.tag.lgbt { color: var(--fg); font-weight: 600; background: var(--sf2); border: 1px solid transparent; background-image: linear-gradient(var(--sf2), var(--sf2)), linear-gradient(90deg, #e40303, #ff8c00, #ffed00, #008026, #24408e, #732982); background-origin: border-box; background-clip: padding-box, border-box; }
+
+/* Multi-select filter chips */
+.multi { position: relative; }
+.multi > .chip-select { cursor: pointer; padding: 0 12px; gap: 6px; }
+.multi > .chip-select.active { border-color: var(--mine); color: var(--fg); }
+.chip-value { color: var(--fg); font-size: 13px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 220px; max-width: 280px; background: var(--sf); border: 1px solid var(--bd); border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); padding: 8px; }
+.multi-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px 8px; font-size: 12px; color: var(--mu); border-bottom: 1px solid var(--bd); }
+.multi-list { max-height: 280px; overflow: auto; display: flex; flex-direction: column; padding-top: 4px; }
+.multi-list label { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; font-size: 13px; cursor: pointer; min-height: 36px; }
+.multi-list label:hover { background: var(--sf2); }
+.multi-list input { width: 16px; height: 16px; accent-color: var(--ac); }

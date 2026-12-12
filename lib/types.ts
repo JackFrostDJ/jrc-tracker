@@ -43,6 +43,8 @@ export interface Meta {
   volumes: number | null;
   description: string;
   link: string;
+  /** Auto-detected LGBT+ title (from the source site's keywords, genres or tags). */
+  lgbt?: boolean;
 }
 
 export interface Progress {
@@ -62,6 +64,10 @@ export interface Title {
   progress: Progress;
   addedAt: string;
   updatedAt: string | null;
+  /** LGBT+ tag as shown: Joel's override if set, else auto-detected. */
+  lgbt: boolean;
+  /** Joel's override: true/false, or null = use auto-detection. */
+  lgbtOverride: boolean | null;
 }
 
 export interface SearchResult {

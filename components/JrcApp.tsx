@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Kind, Progress, Tab, Title } from '@/lib/types';
 import { KINDS, STATUSES, TABS } from '@/lib/types';
 import AddModal from './AddModal';
+import MultiSelect from './MultiSelect';
 import ImportModal from './ImportModal';
 import LoginModal from './LoginModal';
 import TitleCard from './TitleCard';
@@ -11,8 +12,12 @@ import { Logo, MoonIcon, SearchIcon, SunIcon, SyncIcon, ago } from './bits';
 
 const TAB_NAMES: Record<Tab, string> = { movies: 'Movies', shows: 'Shows', webtoons: 'Webtoons' };
 const MY_STATUS = { 'Not started': 'none', 'In progress': 'prog', Finished: 'done' } as const;
-type Filters = { kind: string; genre: string; lang: string; region: string; status: string; mine: string };
-const ALL: Filters = { kind: 'All', genre: 'All', lang: 'All', region: 'All', status: 'All', mine: 'All' };
+/** Each field holds the ticked options; an empty list means "all". */
+type Filters = { kind: string[]; genre: string[]; lang: string[]; region: string[]; status: string[]; mine: string[] };
+const ALL: Filters = { kind: [], genre: [], lang: [], region: [], status: [], mine: [] };
+/** Genre tags of a title, with LGBT+ first when it applies. */
+const tagsOf = (t: Title) => (t.lgbt ? ['LGBT+', ...t.meta.genres] : t.meta.genres);
+const sortTitle = (a: Title, b: Title) => a.meta.title.localeCompare(b.meta.title, undefined, { sensitivity: 'base', numeric: true });
 
 interface Props {
   initialTitles: Title[];
@@ -65,41 +70,39 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
     (t: Title, useKind: boolean) => {
       const query = q.trim().toLowerCase();
       if (query && ![t.meta.title, ...t.meta.altTitles].some((s) => s.toLowerCase().includes(query))) return false;
-      if (useKind && f.kind !== 'All' && t.kind !== f.kind) return false;
-      if (f.genre !== 'All' && !t.meta.genres.includes(f.genre)) return false;
-      if (f.lang !== 'All' && t.meta.language !== f.lang) return false;
-      if (f.region !== 'All' && t.meta.region !== f.region) return false;
-      if (f.status !== 'All' && t.meta.status !== f.status) return false;
-      if (owner && f.mine !== 'All' && t.progress.st !== MY_STATUS[f.mine as keyof typeof MY_STATUS]) return false;
+      // Any ticked option within a field matches; every field with ticks must match.
+      const any = (picked: string[], value: string) => !picked.length || picked.includes(value);
+      if (useKind && !any(f.kind, t.kind)) return false;
+      if (f.genre.length && !tagsOf(t).some((g) => f.genre.includes(g))) return false;
+      if (!any(f.lang, t.meta.language) || !any(f.region, t.meta.region) || !any(f.status, t.meta.status)) return false;
+      if (owner && f.mine.length && !f.mine.some((m) => MY_STATUS[m as keyof typeof MY_STATUS] === t.progress.st)) return false;
       return true;
     },
     [q, f, owner],
   );
 
-  // Each tab is always in alphabetical order.
-  const items = useMemo(
-    () =>
-      titles
-        .filter((t) => t.tab === tab && match(t, true))
-        .sort((a, b) => a.meta.title.localeCompare(b.meta.title, undefined, { sensitivity: 'base', numeric: true })),
-    [titles, tab, match],
-  );
+  // A–Z, except that with genres ticked, titles matching more of them come first.
+  const items = useMemo(() => {
+    const strength = (t: Title) => tagsOf(t).filter((g) => f.genre.includes(g)).length;
+    return titles.filter((t) => t.tab === tab && match(t, true)).sort((a, b) => strength(b) - strength(a) || sortTitle(a, b));
+  }, [titles, tab, match, f.genre]);
 
   const options = useMemo(() => {
-    const uniq = (list: string[]) => ['All', ...[...new Set(list)].filter(Boolean).sort()];
+    const uniq = (list: string[]) => [...new Set(list)].filter(Boolean).sort((a, b) => a.localeCompare(b));
+    const genres = uniq(titles.flatMap((t) => t.meta.genres));
     const opts: { key: keyof Filters; label: string; values: string[]; ownerOnly?: boolean }[] = [
-      { key: 'kind', label: 'Type', values: ['All', ...KINDS[tab]] },
-      { key: 'genre', label: 'Genre', values: uniq(titles.flatMap((t) => t.meta.genres)) },
+      { key: 'kind', label: 'Type', values: KINDS[tab] },
+      { key: 'genre', label: 'Genre', values: titles.some((t) => t.lgbt) ? ['LGBT+', ...genres] : genres },
       { key: 'lang', label: 'Language', values: uniq(titles.map((t) => t.meta.language)) },
       { key: 'region', label: 'Region', values: uniq(titles.map((t) => t.meta.region)) },
-      { key: 'status', label: 'Status', values: ['All', ...STATUSES] },
+      { key: 'status', label: 'Status', values: STATUSES },
     ];
-    if (owner) opts.push({ key: 'mine', label: 'My status', values: ['All', ...Object.keys(MY_STATUS)], ownerOnly: true });
+    if (owner) opts.push({ key: 'mine', label: 'My status', values: Object.keys(MY_STATUS), ownerOnly: true });
     return opts;
   }, [titles, tab, owner]);
 
-  async function patch(id: number, body: { progress?: Progress; myRating?: number | null }) {
-    setTitles((ts) => ts.map((t) => (t.id === id ? { ...t, ...body } : t)));
+  async function patch(id: number, body: { progress?: Progress; myRating?: number | null; lgbt?: boolean }) {
+    setTitles((ts) => ts.map((t) => (t.id === id ? { ...t, ...body, ...(body.lgbt !== undefined ? { lgbtOverride: body.lgbt } : {}) } : t)));
     const res = await fetch(`/api/titles/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -115,7 +118,7 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
     setSelecting(false);
     setSel(new Set());
-    setF((x) => ({ ...x, mine: 'All' }));
+    setF((x) => ({ ...x, mine: [] }));
     await reload();
   }
 
@@ -192,17 +195,13 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
           </div>
           <div className="filters">
             {options.map((o) => (
-              <label key={o.key} className={`chip-select${o.ownerOnly ? ' owner' : ''}`}>
-                {o.label}
-                <select aria-label={o.label} value={f[o.key]} onChange={(e) => setF({ ...f, [o.key]: e.target.value })}>
-                  {o.values.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <MultiSelect key={o.key} label={o.label} options={o.values} value={f[o.key]} ownerOnly={o.ownerOnly} onChange={(v) => setF((x) => ({ ...x, [o.key]: v }))} />
             ))}
+            {Object.values(f).some((v) => v.length > 0) && (
+              <button type="button" className="more" onClick={() => setF(ALL)} style={{ padding: '0 6px' }}>
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
 
@@ -237,7 +236,7 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
               className="tab display"
               onClick={() => {
                 setTab(t);
-                setF((x) => ({ ...x, kind: 'All' }));
+                setF((x) => ({ ...x, kind: [] }));
                 setSel(new Set());
                 setConfirm(false);
               }}
@@ -332,6 +331,7 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
               }}
               onProgress={(progress) => patch(t.id, { progress })}
               onRating={(myRating) => patch(t.id, { myRating })}
+              onLgbt={(lgbt) => patch(t.id, { lgbt })}
             />
           ))}
         </div>
@@ -361,7 +361,7 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
             setImportOpen(false);
             await reload();
             if (lastTab) setTab(lastTab);
-            setF((x) => ({ ...x, kind: 'All' }));
+            setF((x) => ({ ...x, kind: [] }));
             setToast(count ? `Imported ${count} title${count > 1 ? 's' : ''}.` : 'Nothing new to import — those titles were already on JRC.');
           }}
         />
@@ -373,7 +373,7 @@ export default function JrcApp({ initialTitles, initialOwner, lastSynced: initia
             setAddOpen(false);
             await reload();
             setTab(lastTab);
-            setF((x) => ({ ...x, kind: 'All' as Kind | 'All' }));
+            setF((x) => ({ ...x, kind: [] }));
             setToast(count ? `Added ${count} title${count > 1 ? 's' : ''}.` : 'Those titles were already on JRC.');
           }}
         />
